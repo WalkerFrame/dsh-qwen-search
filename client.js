@@ -153,13 +153,30 @@ window.__ModuleLoader__.load({
       },
       toggleText: { flex: '1 1 auto', minWidth: 0 },
       toggleTitle: { fontWeight: 600, fontSize: '14px' },
-      switchTrack: (enabled) => ({
-        position: 'relative', flex: '0 0 auto', width: '42px', height: '24px', borderRadius: '12px',
+      rootMobile: { padding: '4px 0 20px' },
+      panelMobile: { padding: '12px 12px' },
+      toggleRowMobile: { padding: '12px 12px', gap: '10px' },
+      actionsMobile: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' },
+      accountRowMobile: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' },
+      rowActionsMobile: { width: '100%', flexWrap: 'wrap' },
+      btnMobile: { width: '100%', minHeight: '44px' },
+      smallBtnMobile: { flex: '1 1 0', minHeight: '44px', fontSize: '13px' },
+      closeBtnMobile: { width: '40px', height: '40px', fontSize: '22px' },
+      modalTitleMobile: { marginRight: '44px' },
+      overlayMobile: { alignItems: 'flex-end', padding: 0 },
+      modalMobile: {
+        maxWidth: 'none', width: '100%', maxHeight: '92vh', borderRadius: '16px 16px 0 0',
+        padding: '20px 16px calc(18px + env(safe-area-inset-bottom, 0px))',
+      },
+      switchTrack: (enabled, narrow = false) => ({
+        position: 'relative', flex: '0 0 auto', width: narrow ? '48px' : '42px', height: narrow ? '28px' : '24px',
+        borderRadius: narrow ? '14px' : '12px',
         border: 'none', padding: 0, cursor: 'pointer', background: enabled ? 'var(--dsw-alias-brand-primary, #3b82f6)' : 'var(--dsw-alias-border-l1, #555b66)',
         transition: 'background 0.15s', boxSizing: 'border-box',
       }),
-      switchThumb: (enabled) => ({
-        position: 'absolute', top: '3px', left: enabled ? '21px' : '3px', width: '18px', height: '18px',
+      switchThumb: (enabled, narrow = false) => ({
+        position: 'absolute', top: narrow ? '3px' : '3px', left: enabled ? (narrow ? '23px' : '21px') : '3px',
+        width: narrow ? '22px' : '18px', height: narrow ? '22px' : '18px',
         borderRadius: '50%', background: '#fff', transition: 'left 0.15s', boxShadow: '0 1px 2px rgba(0,0,0,0.3)', pointerEvents: 'none',
       }),
       statusRow: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '14px' },
@@ -273,7 +290,12 @@ window.__ModuleLoader__.load({
       const [copied, setCopied] = useState('')
       const [clock, setClock] = useState(Date.now())
       const [busy, setBusy] = useState('')
+      const [narrow, setNarrow] = useState(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+        return window.matchMedia('(max-width: 640px)').matches
+      })
       const copyTimer = useRef(0)
+      const rootRef = useRef(null)
 
       const refreshStatus = useCallback(async () => {
         try {
@@ -290,6 +312,30 @@ window.__ModuleLoader__.load({
           if (copyTimer.current) clearTimeout(copyTimer.current)
         }
       }, [refreshStatus])
+
+      // Responsive layout: narrow phone viewport or a narrow settings pane.
+      useEffect(() => {
+        const el = rootRef.current
+        if (!el) return undefined
+        const measure = () => {
+          const width = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : el.clientWidth
+          const viewportNarrow = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(max-width: 640px)').matches
+            : false
+          setNarrow(viewportNarrow || (width > 0 && width < 560))
+        }
+        measure()
+        if (typeof ResizeObserver === 'function') {
+          const observer = new ResizeObserver(measure)
+          observer.observe(el)
+          return () => observer.disconnect()
+        }
+        if (typeof window !== 'undefined') {
+          window.addEventListener('resize', measure)
+          return () => window.removeEventListener('resize', measure)
+        }
+        return undefined
+      }, [])
 
       // Keep every mounted panel in sync when the sidebar-entry switch changes.
       useEffect(() => {
@@ -450,6 +496,20 @@ window.__ModuleLoader__.load({
       const regionLabel = (region) => (region === 'global' ? t('regionGlobal') : t('regionCn'))
       const hasVault = accounts.some((a) => a.source !== 'plugin')
       const hasOwnAccounts = accounts.some((a) => a.source === 'plugin')
+      const compact = narrow
+      const btnStyle = compact ? Object.assign({}, styles.btn, styles.btnMobile) : styles.btn
+      const btnPrimaryStyle = compact ? Object.assign({}, styles.btnPrimary, styles.btnMobile) : styles.btnPrimary
+      const smallBtnStyle = compact ? Object.assign({}, styles.smallBtn, styles.smallBtnMobile) : styles.smallBtn
+      const actionsStyle = compact ? Object.assign({}, styles.actions, styles.actionsMobile) : styles.actions
+      const accountRowStyle = compact ? Object.assign({}, styles.accountRow, styles.accountRowMobile) : styles.accountRow
+      const rowActionsStyle = compact ? Object.assign({}, styles.rowActions, styles.rowActionsMobile) : styles.rowActions
+      const toggleRowStyle = compact ? Object.assign({}, styles.toggleRow, styles.toggleRowMobile) : styles.toggleRow
+      const panelStyle = compact ? Object.assign({}, styles.panel, styles.panelMobile) : styles.panel
+      const rootStyle = compact ? Object.assign({}, styles.root, styles.rootMobile) : styles.root
+      const modalStyle = compact ? Object.assign({}, styles.modal, styles.modalMobile) : styles.modal
+      const overlayStyle = compact ? Object.assign({}, styles.overlay, styles.overlayMobile) : styles.overlay
+      const closeBtnStyle = compact ? Object.assign({}, styles.closeBtn, styles.closeBtnMobile) : styles.closeBtn
+      const modalTitleStyle = compact ? Object.assign({}, styles.modalTitle, styles.modalTitleMobile) : styles.modalTitle
 
       const children = [
         e('h2', { key: 'title', style: styles.title }, t('title')),
@@ -460,12 +520,12 @@ window.__ModuleLoader__.load({
         children.push(e('p', { key: 'loading', style: styles.hint }, t('checking')))
       } else if (status.phase === 'error') {
         children.push(e('p', { key: 'status-error', style: styles.error }, t('statusError', { message: status.error })))
-        children.push(e('div', { key: 'retry-row', style: styles.actions },
-          e('button', { type: 'button', style: styles.btn, onClick: refreshStatus }, t('retry')),
+        children.push(e('div', { key: 'retry-row', style: actionsStyle },
+          e('button', { type: 'button', style: btnStyle, onClick: refreshStatus }, t('retry')),
         ))
       } else {
         // Show/hide the "WorkBuddy 登录" entry in the Settings sidebar.
-        children.push(e('div', { key: 'sidebar-toggle', style: styles.toggleRow },
+        children.push(e('div', { key: 'sidebar-toggle', style: toggleRowStyle },
           e('div', { style: styles.toggleText },
             e('div', { style: styles.toggleTitle }, t('sidebarToggleTitle')),
             e('p', { style: styles.hint }, t('sidebarToggleHint')),
@@ -473,12 +533,12 @@ window.__ModuleLoader__.load({
           e('button', {
             type: 'button', role: 'switch', 'aria-checked': sidebarVisible, 'aria-label': t('sidebarToggleTitle'),
             disabled: busy === 'sidebar', onClick: toggleSidebarEntry,
-            style: Object.assign({}, styles.switchTrack(sidebarVisible), busy === 'sidebar' ? { opacity: 0.6 } : null),
-          }, e('span', { style: styles.switchThumb(sidebarVisible) })),
+            style: Object.assign({}, styles.switchTrack(sidebarVisible, narrow), busy === 'sidebar' ? { opacity: 0.6 } : null),
+          }, e('span', { style: styles.switchThumb(sidebarVisible, narrow) })),
         ))
 
         // Master switch: prefer WorkBuddy search or not.
-        children.push(e('div', { key: 'toggle', style: styles.toggleRow },
+        children.push(e('div', { key: 'toggle', style: toggleRowStyle },
           e('div', { style: styles.toggleText },
             e('div', { style: styles.toggleTitle }, t('toggleTitle')),
             e('p', { style: styles.hint }, t('toggleHint')),
@@ -486,8 +546,8 @@ window.__ModuleLoader__.load({
           e('button', {
             type: 'button', role: 'switch', 'aria-checked': isEnabled, 'aria-label': t('toggleTitle'),
             disabled: busy === 'toggle', onClick: toggleWorkBuddy,
-            style: Object.assign({}, styles.switchTrack(isEnabled), busy === 'toggle' ? { opacity: 0.6 } : null),
-          }, e('span', { style: styles.switchThumb(isEnabled) })),
+            style: Object.assign({}, styles.switchTrack(isEnabled, narrow), busy === 'toggle' ? { opacity: 0.6 } : null),
+          }, e('span', { style: styles.switchThumb(isEnabled, narrow) })),
         ))
 
         // Account list panel.
@@ -514,17 +574,17 @@ window.__ModuleLoader__.load({
             const rowActions = []
             if (!account.active) {
               rowActions.push(e('button', {
-                key: 'use', type: 'button', style: styles.smallBtn, disabled: !!busy,
+                key: 'use', type: 'button', style: smallBtnStyle, disabled: !!busy,
                 onClick: () => switchAccount(account.key),
               }, busy === 'switch:' + account.key ? '…' : t('useAccount')))
             }
             if (account.source === 'plugin' && !account.active) {
               rowActions.push(e('button', {
-                key: 'delete', type: 'button', style: styles.smallBtn, disabled: !!busy,
+                key: 'delete', type: 'button', style: smallBtnStyle, disabled: !!busy,
                 onClick: () => removeAccount(account.key),
               }, busy === 'remove:' + account.key ? '…' : t('deleteAccount')))
             }
-            lines.push(e('div', { key: account.key || index, style: Object.assign({}, styles.accountRow, index === 0 ? { borderTop: 'none' } : null) },
+            lines.push(e('div', { key: account.key || index, style: Object.assign({}, accountRowStyle, index === 0 ? { borderTop: 'none' } : null) },
               e('div', { style: styles.accountInfo },
                 e('div', { style: styles.accountNameLine },
                   e('span', { style: styles.accountName }, account.nickname || account.accountId || t('unnamedAccount')),
@@ -536,53 +596,53 @@ window.__ModuleLoader__.load({
                 e('p', { style: styles.hint }, meta),
                 expiryText ? e('p', { style: expired ? styles.warn : styles.hint }, expiryText) : null,
               ),
-              rowActions.length > 0 ? e('div', { style: styles.rowActions }, rowActions) : null,
+              rowActions.length > 0 ? e('div', { style: rowActionsStyle }, rowActions) : null,
             ))
           })
           if (hasVault) lines.push(e('p', { key: 'vault-note', style: styles.hint }, t('vaultNote')))
           if (active && active.source !== 'plugin') lines.push(e('p', { key: 'vault-active', style: styles.warn }, t('vaultActiveHint')))
         }
-        children.push(e('div', { key: 'panel', style: styles.panel }, lines))
+        children.push(e('div', { key: 'panel', style: panelStyle }, lines))
 
         // Global actions: add account / sign out the active owned account.
         const actions = []
         actions.push(e('button', {
-          key: 'login', type: 'button', style: hasOwnAccounts ? styles.btn : styles.btnPrimary,
+          key: 'login', type: 'button', style: hasOwnAccounts ? btnStyle : btnPrimaryStyle,
           onClick: beginLogin,
         }, hasOwnAccounts ? t('addAccount') : t('loginBtn')))
         if (active && active.source === 'plugin') {
           actions.push(e('button', {
-            key: 'logout', type: 'button', style: styles.btn, disabled: busy === 'logout',
+            key: 'logout', type: 'button', style: btnStyle, disabled: busy === 'logout',
             onClick: logoutCurrent,
           }, busy === 'logout' ? '…' : t('logoutBtn')))
         }
-        children.push(e('div', { key: 'actions', style: styles.actions }, actions))
+        children.push(e('div', { key: 'actions', style: actionsStyle }, actions))
         if (notice) children.push(e('p', { key: 'notice', style: styles.error }, notice))
       }
 
-      const page = e('div', { style: styles.root }, children)
+      const page = e('div', { ref: rootRef, style: rootStyle }, children)
 
       if (!modal.open) return page
 
       let modalBody
       if (modal.phase === 'starting') {
         modalBody = [
-          e('h3', { key: 't', style: styles.modalTitle }, t('waitingTitle')),
+          e('h3', { key: 't', style: modalTitleStyle }, t('waitingTitle')),
           e('p', { key: 'starting', style: styles.hint }, t('starting')),
         ]
       } else if (modal.phase === 'waiting' && modal.login) {
         const elapsed = Math.max(0, Math.floor((clock - modal.login.startedAt) / 1000))
         modalBody = [
-          e('h3', { key: 't', style: styles.modalTitle }, t('waitingTitle')),
+          e('h3', { key: 't', style: modalTitleStyle }, t('waitingTitle')),
           e('p', { key: 'hint', style: styles.hint }, t('waitingHint')),
           e('a', {
             key: 'open', href: modal.login.authUrl, target: '_blank', rel: 'noopener noreferrer',
-            style: Object.assign({}, styles.btnPrimary, { marginTop: '14px' }),
+            style: Object.assign({}, btnPrimaryStyle, { marginTop: '14px' }),
           }, t('openLogin')),
           e('div', { key: 'link', style: styles.linkBox }, modal.login.authUrl),
-          e('div', { key: 'row', style: styles.actions },
-            e('button', { type: 'button', style: styles.btn, onClick: copyLink }, copied === 'ok' ? t('copied') : t('copyLink')),
-            e('button', { type: 'button', style: styles.btn, onClick: closeModal }, t('cancel')),
+          e('div', { key: 'row', style: actionsStyle },
+            e('button', { type: 'button', style: btnStyle, onClick: copyLink }, copied === 'ok' ? t('copied') : t('copyLink')),
+            e('button', { type: 'button', style: btnStyle, onClick: closeModal }, t('cancel')),
           ),
           copied === 'failed' ? e('p', { key: 'copy-failed', style: styles.warn }, t('copyFailed')) : null,
           e('p', { key: 'waiting', style: styles.hint }, t('waitingStatus', { seconds: elapsed })),
@@ -590,31 +650,31 @@ window.__ModuleLoader__.load({
         ]
       } else if (modal.phase === 'done') {
         modalBody = [
-          e('h3', { key: 't', style: styles.modalTitle }, t('doneTitle')),
+          e('h3', { key: 't', style: modalTitleStyle }, t('doneTitle')),
           e('p', { key: 'hint', style: styles.hint }, t('doneHint')),
-          e('div', { key: 'row', style: styles.actions },
-            e('button', { type: 'button', style: styles.btnPrimary, onClick: closeModal }, t('finish')),
+          e('div', { key: 'row', style: actionsStyle },
+            e('button', { type: 'button', style: btnPrimaryStyle, onClick: closeModal }, t('finish')),
           ),
         ]
       } else {
         modalBody = [
-          e('h3', { key: 't', style: styles.modalTitle }, t('waitingTitle')),
+          e('h3', { key: 't', style: modalTitleStyle }, t('waitingTitle')),
           e('p', { key: 'error', style: styles.error }, t('failure', { message: modal.error || 'unknown error' })),
-          e('div', { key: 'row', style: styles.actions },
-            e('button', { type: 'button', style: styles.btnPrimary, onClick: beginLogin }, t('retry')),
-            e('button', { type: 'button', style: styles.btn, onClick: closeModal }, t('close')),
+          e('div', { key: 'row', style: actionsStyle },
+            e('button', { type: 'button', style: btnPrimaryStyle, onClick: beginLogin }, t('retry')),
+            e('button', { type: 'button', style: btnStyle, onClick: closeModal }, t('close')),
           ),
         ]
       }
 
       const overlay = e('div', {
-        style: styles.overlay,
+        style: overlayStyle,
         role: 'presentation',
         onClick: (event) => { if (event.target === event.currentTarget) closeModal() },
       }, e('div', {
-        style: styles.modal, role: 'dialog', 'aria-modal': 'true', 'aria-label': t('title'),
+        style: modalStyle, role: 'dialog', 'aria-modal': 'true', 'aria-label': t('title'),
       },
-        e('button', { type: 'button', style: styles.closeBtn, 'aria-label': t('close'), onClick: closeModal }, '×'),
+        e('button', { type: 'button', style: closeBtnStyle, 'aria-label': t('close'), onClick: closeModal }, '×'),
         modalBody.filter(Boolean),
       ))
 

@@ -102,6 +102,11 @@ through a remote session connected to a desktop DSH host. It has no native
 mobile controls or custom `toolCard` views; `web_search` is shown as a normal
 tool result. The `engines.dsh` range is `>=0.3.0-rc.2 <0.5.0-0`.
 
+The WorkBuddy login/account settings panel adapts to narrow phone widths: account
+rows stack vertically, buttons get larger touch targets, and the login dialog
+opens as a bottom sheet. The same login flow works inside DSH Go's on-device
+engine (no desktop host or `dsh-connect-workbuddy` plugin required).
+
 For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:
 

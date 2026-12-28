@@ -27,6 +27,9 @@ The same **WorkBuddy 登录** panel appears in **Settings → WorkBuddy 登录**
 plugin's own **Plugins → Qwen 联网搜索 → 设置** tab (mobile and desktop alike). It
 offers:
 
+On narrow phone widths the panel adapts automatically: account rows stack, buttons
+grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
+
 - **优先使用 WorkBuddy 搜索** master switch: when off, WorkBuddy is not used and
   search falls back by model route; saved accounts are kept.
 - **在设置侧栏显示「WorkBuddy 登录」** switch: shows or hides the WorkBuddy sign-in
