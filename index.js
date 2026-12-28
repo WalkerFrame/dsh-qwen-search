@@ -747,9 +747,12 @@ function isSameOriginRequest(req) {
 /**
  * Host handler behind the settings UI.
  *   GET  ?             -> login status
- *   POST ?action=start -> { loginId, authUrl, expiresAt }
- *   POST ?action=poll  -> { done:false } | { done:true, account } | { done:true, error }
- *   POST ?action=logout-> clears only this plugin's own credential
+ *   POST ?action=start  -> { loginId, authUrl, expiresAt }
+ *   POST ?action=poll   -> { done:false } | { done:true, account, status } | { done:true, error }
+ *   POST ?action=switch -> make an account key active
+ *   POST ?action=remove -> delete one plugin-owned account
+ *   POST ?action=logout -> sign out the active plugin-owned account
+ *   POST ?action=toggle -> enable/disable WorkBuddy search
  */
 export function createWorkBuddyLoginHandler(env = process.env) {
   const sessions = new Map()

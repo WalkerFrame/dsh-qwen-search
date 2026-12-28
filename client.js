@@ -401,10 +401,7 @@ window.__ModuleLoader__.load({
       const isEnabled = !st || st.workbuddyEnabled !== false
       const regionLabel = (region) => (region === 'global' ? t('regionGlobal') : t('regionCn'))
       const hasVault = accounts.some((a) => a.source !== 'plugin')
-      const activeExpired = active ? (() => {
-        const ms = expiresMs(active.expiresAt)
-        return ms > 0 && ms <= Date.now()
-      })() : false
+      const hasOwnAccounts = accounts.some((a) => a.source === 'plugin')
 
       const children = [
         e('h2', { key: 'title', style: styles.title }, t('title')),
@@ -489,9 +486,9 @@ window.__ModuleLoader__.load({
         // Global actions: add account / sign out the active owned account.
         const actions = []
         actions.push(e('button', {
-          key: 'login', type: 'button', style: accounts.length === 0 ? styles.btnPrimary : styles.btn,
+          key: 'login', type: 'button', style: hasOwnAccounts ? styles.btn : styles.btnPrimary,
           onClick: beginLogin,
-        }, accounts.length === 0 ? t('loginBtn') : t('addAccount')))
+        }, hasOwnAccounts ? t('addAccount') : t('loginBtn')))
         if (active && active.source === 'plugin') {
           actions.push(e('button', {
             key: 'logout', type: 'button', style: styles.btn, disabled: busy === 'logout',
