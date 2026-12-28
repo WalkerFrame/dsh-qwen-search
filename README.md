@@ -1,9 +1,9 @@
-# dsh-qwen-websearch-fallback
+# dsh-qwen-search
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Community fork of [Archerkattri/dsh-qwen-websearch](https://github.com/Archerkattri/dsh-qwen-websearch)
-with automatic quota fallback. Published on npm as `dsh-qwen-websearch-fallback`.
+with automatic quota fallback. Published on npm as `dsh-qwen-search`.
 
 Web search for **DeepSeek Harness (dsh)** backed by **Qwen Token Plan**.
 
@@ -29,10 +29,10 @@ only quota-exhaustion errors hand the search to DSH's official DeepSeek Search A
 From npm:
 
 ```bash
-dsh plugin --profile <your-profile> add dsh-qwen-websearch-fallback
+dsh plugin --profile <your-profile> add dsh-qwen-search
 ```
 
-Or open **Plugins → Add plugin**, enter `dsh-qwen-websearch-fallback`, and use
+Or open **Plugins → Add plugin**, enter `dsh-qwen-search`, and use
 the npm registry (the mainland-China mirror works after it syncs).
 
 This package is a standalone replacement for upstream `dsh-qwen-websearch`.
@@ -51,7 +51,7 @@ For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:
 
 ```bash
-dsh plugin --profile web add dsh-qwen-websearch-fallback
+dsh plugin --profile web add dsh-qwen-search
 ```
 
 For remote mode, installing on the phone is unnecessary: the plugin runs on
@@ -90,7 +90,7 @@ Bundle patch:
     fetchProvider: http
 - insert:
     - id: web-search-qwen
-      name: 'dsh-qwen-websearch-fallback'
+      name: 'dsh-qwen-search'
       config:
         apiKeyEnv: QWEN_TOKEN_PLAN_CN_API_KEY
         baseURL: https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1

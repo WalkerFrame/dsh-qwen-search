@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { apply, extractContent, extractSources, PROVIDER_ID } from '../index.js'
+import { apply, extractContent, extractSources, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
 
 // A Responses payload with two web searches and one message.
 const payload = {
@@ -53,18 +53,24 @@ assert.equal(extractContent(payload), 'Latest release is picked from the sources
 assert.equal(extractContent({ output: [] }), undefined)
 assert.deepEqual(extractSources({ output: [] }), [])
 
-// Applying registers exactly one search provider with the expected id.
-let registered
+// Applying registers the Qwen provider and the routing provider.
+const registered = []
 const ctx = {
   get: () => undefined,
-  web: { registerSearchProvider: (provider) => { registered = provider } },
+  web: { registerSearchProvider: (provider) => { registered.push(provider) } },
   logger: { warn() {}, info() {}, error() {} },
 }
 apply(ctx, { apiKey: 'test-key' })
-assert.ok(registered, 'provider was not registered')
-assert.equal(registered.id, PROVIDER_ID)
-assert.equal(registered.id, 'qwen-token-plan')
-assert.equal(typeof registered.search, 'function')
-assert.equal(registered.available(), true)
+assert.equal(registered.length, 2, 'expected the Qwen provider and the router provider')
+const qwen = registered.find((p) => p.id === PROVIDER_ID)
+const router = registered.find((p) => p.id === ROUTER_PROVIDER_ID)
+assert.ok(qwen, 'Qwen provider was not registered')
+assert.ok(router, 'router provider was not registered')
+assert.equal(qwen.id, 'qwen-token-plan')
+assert.equal(router.id, 'dsh-qwen-websearch-auto')
+assert.equal(typeof qwen.search, 'function')
+assert.equal(typeof router.search, 'function')
+assert.equal(qwen.available(), true)
+assert.equal(router.available(), true)
 
 console.log('smoke: dsh-qwen-websearch ok')

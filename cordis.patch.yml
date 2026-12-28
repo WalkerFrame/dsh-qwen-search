@@ -8,11 +8,11 @@
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
-    searchProvider: qwen-token-plan
+    searchProvider: dsh-qwen-websearch-auto
     fetchProvider: http
 - insert:
     - id: web-search-qwen
-      name: 'dsh-qwen-websearch-fallback'
+      name: 'dsh-qwen-search'
       config:
         apiKeyEnv: QWEN_TOKEN_PLAN_CN_API_KEY
         baseURL: https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1

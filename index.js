@@ -22,6 +22,12 @@ export const inject = ['web']
 /** Stable provider id registered in `ctx.web`. */
 export const PROVIDER_ID = 'qwen-token-plan'
 
+/** Router provider id: dispatches per model route (request.llmProvider). */
+export const ROUTER_PROVIDER_ID = 'dsh-qwen-websearch-auto'
+const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
+const OFFICIAL_SEARCH_ID = 'deepseek-official'
+const SEARCH_API_ID = 'deepseek-search-api'
+
 const DEFAULT_API_KEY_ENV = 'QWEN_TOKEN_PLAN_API_KEY'
 const DEFAULT_BASE_URL = 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1'
 const DEFAULT_MODEL = 'qwen3.8-flash'
@@ -29,7 +35,7 @@ const DEFAULT_SYSTEM_PROMPT = 'Search the live web to answer the query. Be conci
 // Hard client-side ceiling below the tool's timeout budget, so a hung gateway
 // fails with a clear error instead of stalling the tool call.
 const REQUEST_TIMEOUT_MS = 110_000
-const DEFAULT_FALLBACK_PROVIDER = 'deepseek-search-api'
+const DEFAULT_FALLBACK_PROVIDER = SEARCH_API_ID
 
 // Only quota/balance wording triggers the paid fallback. Authentication,
 // permission, ordinary rate-limit and transport errors are not quota errors.
@@ -283,6 +289,56 @@ function providerFor(ctx, config) {
   }
 }
 
+/** Pick the search provider id for a model route id (request.llmProvider). */
+export function routeSearchProviderId(llmProvider) {
+  const id = String(llmProvider ?? '').trim().toLowerCase()
+  if (id.startsWith('qwen-token-plan')) return PROVIDER_ID
+  if (id.includes('workbuddy')) return WORKBUDDY_SEARCH_ID
+  if (id.startsWith('deepseek-official') || id.startsWith('deepseek-account')) return OFFICIAL_SEARCH_ID
+  if (id.startsWith('deepseek')) return SEARCH_API_ID
+  return PROVIDER_ID
+}
+
+function lookupSearchProvider(ctx, id) {
+  try {
+    const provider = ctx?.web?.searchProviders?.get?.(id)
+    if (provider && typeof provider.search === 'function') return provider
+  } catch {
+    // The registry map is internal; fall through to the default provider.
+  }
+  return undefined
+}
+
+/** Router provider that dispatches a search to the provider matching the current model route. */
+export function createRouterProvider(ctx, qwenProvider) {
+  const router = {
+    id: ROUTER_PROVIDER_ID,
+    title: 'Qwen 联网搜索（跟随模型）',
+    description: {
+      zh: '按当前会话的模型路由自动分派搜索：千问 Token Plan → 千问；WorkBuddy → WorkBuddy 搜索；DeepSeek → DeepSeek 官方搜索；其他未知路由回落到千问。',
+      en: 'Dispatches web_search by the current model route: Qwen Token Plan → Qwen, WorkBuddy → WorkBuddy search, DeepSeek → DeepSeek official search, unknown → Qwen.',
+    },
+    available() {
+      return qwenProvider.available()
+    },
+    async search(request, signal) {
+      const wanted = routeSearchProviderId(request?.llmProvider)
+      const provider = wanted === ROUTER_PROVIDER_ID
+        ? undefined
+        : wanted === PROVIDER_ID
+          ? qwenProvider
+          : lookupSearchProvider(ctx, wanted)
+      if (provider && provider !== router && (typeof provider.available !== 'function' || provider.available())) {
+        return await provider.search(request, signal)
+      }
+      return await qwenProvider.search(request, signal)
+    },
+  }
+  return router
+}
+
 export function apply(ctx, config = {}) {
-  ctx.web.registerSearchProvider(providerFor(ctx, config))
+  const qwen = providerFor(ctx, config)
+  ctx.web.registerSearchProvider(qwen)
+  ctx.web.registerSearchProvider(createRouterProvider(ctx, qwen))
 }
