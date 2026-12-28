@@ -1,6 +1,6 @@
 {
   "name": "dsh-qwen-websearch-fallback",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Qwen Token Plan web search provider for DeepSeek Harness with automatic fallback to the official DeepSeek Search API when Token Plan quota is exhausted",
   "type": "module",
   "exports": {
@@ -46,7 +46,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.2 <0.5.0-0"
   },
   "scripts": {
     "test": "node test/smoke.mjs && node test/fallback.mjs"

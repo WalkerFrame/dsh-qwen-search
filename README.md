@@ -42,10 +42,10 @@ id `qwen-token-plan`.
 ### DSH Go (Android)
 
 The package is a normal DSH Host plugin and can be loaded by DSH Go's on-device
-engine (DSH 0.3.0-rc.2, Node 24) or used through a remote session connected to
-a desktop DSH host. It has no native mobile controls or custom `toolCard`
-views; `web_search` is shown as a normal tool result. The `engines.dsh` range
-is `>=0.3.0-rc.2 <0.4.0-0`.
+engine (DSH 0.3.0-rc.2, Node 24), desktop DSH 0.4.0-rc.1 (Node 24.22.3), or used
+through a remote session connected to a desktop DSH host. It has no native
+mobile controls or custom `toolCard` views; `web_search` is shown as a normal
+tool result. The `engines.dsh` range is `>=0.3.0-rc.2 <0.5.0-0`.
 
 For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:
