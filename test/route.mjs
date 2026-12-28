@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRouterProvider, routeSearchProviderId, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
 
-// Route id → target provider id.
+// Route id → fallback provider id (used only when WorkBuddy is unavailable).
 assert.equal(routeSearchProviderId('qwen-token-plan-cn'), PROVIDER_ID)
 assert.equal(routeSearchProviderId('qwen-token-plan'), PROVIDER_ID)
 assert.equal(routeSearchProviderId('workbuddy'), 'dsh-connect-workbuddy-search')
@@ -36,18 +36,33 @@ const run = async (llmProvider) => {
   await router.search({ query: 'q', llmProvider })
   return calls
 }
+
+// WorkBuddy is the highest priority: every model route uses it while it is registered and available.
+for (const route of ['qwen-token-plan-cn', 'deepseek-official', 'deepseek-account', 'deepseek-something', 'other-model', undefined]) {
+  assert.deepEqual(await run(route), ['dsh-connect-workbuddy-search'])
+}
+
+// WorkBuddy unavailable → fall back by model route.
+providers.set('dsh-connect-workbuddy-search', {
+  id: 'dsh-connect-workbuddy-search',
+  available: () => false,
+  async search() { throw new Error('should not be called') },
+})
 assert.deepEqual(await run('qwen-token-plan-cn'), [PROVIDER_ID])
-assert.deepEqual(await run('workbuddy'), ['dsh-connect-workbuddy-search'])
 assert.deepEqual(await run('deepseek-official'), ['deepseek-official'])
 assert.deepEqual(await run('deepseek-account'), ['deepseek-official'])
 assert.deepEqual(await run('deepseek-something'), ['deepseek-search-api'])
 assert.deepEqual(await run('other-model'), [PROVIDER_ID])
 assert.deepEqual(await run(undefined), [PROVIDER_ID])
 
-// Missing or unavailable target provider falls back to Qwen.
+// WorkBuddy missing and the routed provider unavailable → Qwen.
 providers.delete('dsh-connect-workbuddy-search')
-assert.deepEqual(await run('workbuddy'), [PROVIDER_ID])
-providers.set('deepseek-official', { id: 'deepseek-official', available: () => false, async search() { throw new Error('should not be called') } })
+assert.deepEqual(await run('qwen-token-plan-cn'), [PROVIDER_ID])
+providers.set('deepseek-official', {
+  id: 'deepseek-official',
+  available: () => false,
+  async search() { throw new Error('should not be called') },
+})
 assert.deepEqual(await run('deepseek-official'), [PROVIDER_ID])
 
-console.log('route: provider routing ok')
+console.log('route: WorkBuddy-first routing ok')

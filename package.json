@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwen-search",
-  "version": "0.1.5",
-  "description": "Qwen Token Plan web search (structured sources, no AI summary, model-route auto dispatch) and web_extractor page fetch for DeepSeek Harness, with quota fallback to the official DeepSeek Search API",
+  "version": "0.1.6",
+  "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch and quota fallback",
   "type": "module",
   "exports": {
     ".": "./index.js",

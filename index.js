@@ -503,26 +503,32 @@ function lookupSearchProvider(ctx, id) {
   return undefined
 }
 
-/** Router provider that dispatches a search to the provider matching the current model route. */
+/** Router provider: WorkBuddy search first when registered and available; otherwise dispatch by model route. */
 export function createRouterProvider(ctx, qwenProvider) {
   const router = {
     id: ROUTER_PROVIDER_ID,
-    title: 'Qwen 联网搜索（跟随模型）',
+    title: '联网搜索（WorkBuddy 优先）',
     description: {
-      zh: '按当前会话的模型路由自动分派搜索：千问 Token Plan → 千问；WorkBuddy → WorkBuddy 搜索；DeepSeek → DeepSeek 官方搜索；其他未知路由回落到千问。',
-      en: 'Dispatches web_search by the current model route: Qwen Token Plan → Qwen, WorkBuddy → WorkBuddy search, DeepSeek → DeepSeek official search, unknown → Qwen.',
+      zh: '优先使用 WorkBuddy 搜索（已注册且可用时，不随模型变化）；WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
+      en: 'Prefers WorkBuddy search whenever its provider is registered and available (independent of the model); otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
     },
     available() {
       return qwenProvider.available()
     },
     async search(request, signal) {
+      const isUsable = (provider) => provider !== undefined
+        && provider !== router
+        && (typeof provider.available !== 'function' || provider.available())
+      // Highest priority: WorkBuddy search, independent of the model route.
+      const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
+      if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
       const wanted = routeSearchProviderId(request?.llmProvider)
       const provider = wanted === ROUTER_PROVIDER_ID
         ? undefined
         : wanted === PROVIDER_ID
           ? qwenProvider
           : lookupSearchProvider(ctx, wanted)
-      if (provider && provider !== router && (typeof provider.available !== 'function' || provider.available())) {
+      if (isUsable(provider)) {
         return await provider.search(request, signal)
       }
       return await qwenProvider.search(request, signal)

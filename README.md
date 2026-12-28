@@ -5,7 +5,11 @@
 Community fork of [Archerkattri/dsh-qwen-websearch](https://github.com/Archerkattri/dsh-qwen-websearch)
 with automatic quota fallback. Published on npm as `dsh-qwen-search`.
 
-Web search and page fetch for **DeepSeek Harness (dsh)** backed by **Qwen Token Plan**.
+Web search and page fetch for **DeepSeek Harness (dsh)**. The search router prefers
+**WorkBuddy** search whenever the WorkBuddy plugin's provider is registered and
+available (on every model route); otherwise it falls back to Qwen Token Plan or
+DeepSeek official search by the current model route. Page fetch uses Qwen Token Plan's
+`web_extractor`.
 
 It registers three providers:
 
@@ -13,20 +17,24 @@ It registers three providers:
   `web_search` returns **structured sources only**: the search call's source URLs
   (page titles are fetched best-effort from each page), and Qwen's model answer
   text is intentionally dropped instead of being returned as a summary.
-- `dsh-qwen-websearch-auto` — a **model-route router** (selected in the bundle patch).
-  Each search is dispatched by the current model route (`request.llmProvider`):
-  `qwen-token-plan*` → Qwen, `workbuddy*` → `dsh-connect-workbuddy-search`,
-  `deepseek-official` / `deepseek-account` → `deepseek-official`, other `deepseek*`
-  → `deepseek-search-api`, unknown routes → Qwen. A missing/unavailable target provider
-  falls back to Qwen.
+- `dsh-qwen-websearch-auto` — the **router** (selected in the bundle patch).
+  **WorkBuddy (`dsh-connect-workbuddy-search`) is the highest priority**: when that
+  provider is registered and `available()` it gets every search regardless of the model
+  route (it is read from `ctx.web.searchProviders`, so the WorkBuddy plugin must have
+  its own `webSearch.enabled` on to register it). If WorkBuddy is missing or
+  unavailable, the search dispatches by the current model route (`request.llmProvider`):
+  `qwen-token-plan*` → Qwen, `deepseek-official` / `deepseek-account` → `deepseek-official`,
+  other `deepseek*` → `deepseek-search-api`, unknown → Qwen. A missing/unavailable target
+  provider falls back to Qwen.
 - `qwen-web-extractor` — `web_fetch` via Qwen Responses API `web_search` + `web_extractor`
   (thinking on). It returns the extracted page body (`web_extractor_call.output`,
   capped by `maxFetchChars`), never the model summary.
 
 Normally no DeepSeek per-search endpoint is used; only quota-exhaustion errors hand
 the search to DSH's official DeepSeek Search API. Note: WorkBuddy's own web-search
-switch, when enabled, takes over `web.searchProvider`; disable it to let the router
-stay selected.
+switch, when enabled, takes over `web.searchProvider` at startup (points it at
+`dsh-connect-workbuddy-search`); to keep the router selected, set
+`web.searchProvider: dsh-qwen-websearch-auto` after enabling WorkBuddy search.
 
 ## Why this provider
 
