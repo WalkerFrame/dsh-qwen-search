@@ -42,6 +42,10 @@ grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
   active plugin-owned account (another saved account becomes active if one exists).
 - Accounts saved by `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault` are listed
   read-only, marked **WorkBuddy 插件**; sign them out in **Settings → WorkBuddy**.
+- **`dsh-go-workbuddy` compatibility on DSH Go**: after signing in there, this
+  plugin reads the login state from `$DSH_HOME/.workbuddy-auth.cn.json` /
+  `.global.json` (listed read-only as **WorkBuddy 插件**) and still prefers the
+  `dsh-connect-workbuddy-search` provider when that plugin registers it.
 
 Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
 (mode 0600); `workbuddy-auth.json` is kept as a mirror of the active account. The

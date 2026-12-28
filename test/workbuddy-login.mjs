@@ -19,6 +19,7 @@ import {
   workBuddySidebarVisible,
   setWorkBuddySidebarVisible,
   readWorkBuddyVaultAccounts,
+  readWorkBuddyOwnAuthAccounts,
 } from '../workbuddy-login-core.js'
 import {
   createWorkBuddyLoginHandler,
@@ -144,6 +145,47 @@ assert.throws(() => logoutWorkBuddyAccount(envA), (e) => e.code === 'WORKBUDDY_A
 assert.throws(() => removeWorkBuddyAccount('vault:cn:vault-acc', envA), (e) => e.statusCode === 409)
 assert.equal(readWorkBuddyTokens(envA)[0].key, 'vault:cn:vault-acc')
 selectWorkBuddyAccount('vault:cn:vault-acc', envA)
+
+// --- dsh-go-workbuddy / legacy per-region auth copies are read as well --------
+const envC = { DSH_HOME: join(root, 'home-c'), DSH_WORKBUDDY_VAULT_DIR: join(root, 'home-c', 'vault') }
+mkdirSync(envC.DSH_HOME, { recursive: true })
+writeFileSync(join(envC.DSH_HOME, '.workbuddy-auth.cn.json'), JSON.stringify({
+  version: 1, accountId: 'go-acc', owner: 'plugin',
+  auth: { accessToken: `tok.go.${'d'.repeat(40)}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+  account: { uid: 'go-acc', nickname: '手机上的账号' },
+}))
+writeFileSync(join(envC.DSH_HOME, '.workbuddy-auth.global.json'), JSON.stringify({
+  accessToken: `tok.goglobal.${'e'.repeat(40)}`, refreshToken: '', expiresAt: Date.now() + 3600000,
+  uid: 'go-global', nickname: '手机国际账号',
+}))
+const ownAuth = readWorkBuddyOwnAuthAccounts(envC)
+assert.equal(ownAuth.length, 2)
+assert.equal(ownAuth[0].key, 'workbuddy-auth:cn:go-acc')
+assert.equal(ownAuth[0].nickname, '手机上的账号')
+assert.equal(ownAuth[1].key, 'workbuddy-auth:global:go-global')
+assert.equal(ownAuth[1].region, 'global')
+const statusC = workBuddyLoginStatus(envC)
+assert.equal(statusC.loggedIn, true)
+assert.equal(statusC.source, 'workbuddy-plugin')
+assert.equal(statusC.activeKey, 'workbuddy-auth:cn:go-acc')
+assert.equal(statusC.accounts.length, 2)
+assert.ok(statusC.accounts.every((a) => a.canLogout === false))
+assert.equal(readWorkBuddyTokens(envC)[0].accountId, 'go-acc')
+assert.equal(readWorkBuddyTokens(envC)[0].accessToken, `tok.go.${'d'.repeat(40)}`)
+assert.throws(() => logoutWorkBuddyAccount(envC), (e) => e.code === 'WORKBUDDY_ACCOUNT_READONLY')
+selectWorkBuddyAccount('workbuddy-auth:global:go-global', envC)
+assert.equal(workBuddyLoginStatus(envC).activeKey, 'workbuddy-auth:global:go-global')
+// Same account + token in the vault is deduplicated.
+mkdirSync(join(envC.DSH_WORKBUDDY_VAULT_DIR, 'cn'), { recursive: true })
+writeFileSync(join(envC.DSH_WORKBUDDY_VAULT_DIR, 'cn', 'go-acc.json'), JSON.stringify({
+  version: 1, accountId: 'go-acc', owner: 'plugin',
+  auth: { accessToken: `tok.go.${'d'.repeat(40)}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+  account: { uid: 'go-acc', nickname: '手机上的账号' },
+}))
+assert.equal(
+  listWorkBuddyAccounts(envC).filter((a) => a.region === 'cn' && a.accountId === 'go-acc').length,
+  1,
+)
 
 // --- WorkBuddy master switch affects the router --------------------------------
 assert.equal(workBuddySearchEnabled(envA), true)

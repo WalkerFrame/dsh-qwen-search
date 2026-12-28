@@ -311,10 +311,77 @@ export function readWorkBuddyVaultAccounts(env = process.env) {
   return out
 }
 
+function parseWorkBuddyPluginCredential(record) {
+  if (!record || typeof record !== 'object') return undefined
+  const auth = record.auth && typeof record.auth === 'object' ? record.auth : record
+  const identity = record.account && typeof record.account === 'object' ? record.account : record
+  const accessToken = typeof auth.accessToken === 'string' ? auth.accessToken : ''
+  if (accessToken.length <= 20) return undefined
+  const jwt = jwtPayload(accessToken)
+  const accountId = firstString(identity, ['uid', 'Uid', 'userId', 'UserID', 'accountId', 'id'])
+    || firstString(jwt, ['sub']) || 'workbuddy-account'
+  const nickname = firstString(identity, ['nickname', 'NickName', 'ScreenName', 'name'])
+    || firstString(jwt, ['nickname', 'preferredUsername'])
+  const expiresRaw = auth.expiresAt ?? auth.expiresAtMs
+  const expiresAt = Number(expiresRaw)
+  return {
+    accessToken,
+    accountId,
+    nickname,
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
+  }
+}
+
 /**
- * All usable accounts: plugin-owned first, then the WorkBuddy-plugin vault.
+ * Read the per-region login copies written by dsh-go-workbuddy (and the
+ * legacy dsh-connect-workbuddy copies):
+ *   $DSH_HOME/.workbuddy-auth.cn.json
+ *   $DSH_HOME/.workbuddy-auth.global.json
+ * Supports both `{ auth, account }` and flat credential documents. Read-only.
+ */
+export function readWorkBuddyOwnAuthAccounts(env = process.env) {
+  const home = env.DSH_HOME || join(homedir(), '.dsh')
+  const out = []
+  for (const region of ['cn', 'global']) {
+    try {
+      const record = JSON.parse(readFileSync(join(home, `.workbuddy-auth.${region}.json`), 'utf8'))
+      const parsed = parseWorkBuddyPluginCredential(record)
+      if (!parsed) continue
+      out.push({
+        key: `workbuddy-auth:${region}:${parsed.accountId}`,
+        source: 'workbuddy-plugin',
+        region,
+        accountId: parsed.accountId,
+        nickname: parsed.nickname,
+        expiresAt: parsed.expiresAt,
+        credential: { region, accessToken: parsed.accessToken, accountId: parsed.accountId },
+      })
+    } catch {
+      // No readable per-region login copy for this region.
+    }
+  }
+  return out
+}
+
+function collectWorkBuddyPluginAccounts(env) {
+  const primary = readWorkBuddyOwnAuthAccounts(env)
+  const vault = readWorkBuddyVaultAccounts(env)
+  const out = []
+  const seenTokens = new Set()
+  for (const entry of [...primary, ...vault]) {
+    const token = entry?.credential?.accessToken
+    if (typeof token !== 'string' || seenTokens.has(token)) continue
+    seenTokens.add(token)
+    out.push(entry)
+  }
+  return out
+}
+
+/**
+ * All usable accounts: plugin-owned first, then accounts saved by
+ * dsh-go-workbuddy / dsh-connect-workbuddy (per-region copies and the vault).
  * Exactly one entry has `active: true` (the stored choice, or the first owned
- * account, else the first vault account).
+ * account, else the first WorkBuddy-plugin account).
  */
 export function listWorkBuddyAccounts(env = process.env) {
   const store = loadOwnAccounts(env)
@@ -327,12 +394,12 @@ export function listWorkBuddyAccounts(env = process.env) {
     expiresAt: record.expiresAt,
     credential: record,
   }))
-  const vaultEntries = readWorkBuddyVaultAccounts(env)
-  const accounts = [...ownEntries, ...vaultEntries]
+  const pluginEntries = collectWorkBuddyPluginAccounts(env)
+  const accounts = [...ownEntries, ...pluginEntries]
   const stored = store.activeKey
   const activeKey = accounts.some((a) => a.key === stored)
     ? stored
-    : (ownEntries[0]?.key ?? vaultEntries[0]?.key ?? null)
+    : (ownEntries[0]?.key ?? pluginEntries[0]?.key ?? null)
   return accounts.map((a) => ({ ...a, active: a.key === activeKey }))
 }
 
@@ -380,7 +447,7 @@ export function removeWorkBuddyAccount(key, env = process.env) {
     throw error
   }
   if (target.source !== 'plugin') {
-    const error = new Error('这个账号来自 dsh-connect-workbuddy 插件，请到 设置 → WorkBuddy 里退出登录。')
+    const error = new Error('这个账号来自 WorkBuddy 插件（dsh-go-workbuddy / dsh-connect-workbuddy），请到 设置 → WorkBuddy（手机上的 WB 面板）里退出登录。')
     error.code = 'WORKBUDDY_ACCOUNT_READONLY'
     error.statusCode = 409
     throw error
@@ -397,7 +464,7 @@ export function removeWorkBuddyAccount(key, env = process.env) {
   let activeKey = store.activeKey
   if (previousActive === wanted) {
     const nextOwn = store.accounts[Math.min(index, store.accounts.length - 1)] ?? store.accounts[0]
-    activeKey = nextOwn ? ownAccountKey(nextOwn) : (readWorkBuddyVaultAccounts(env)[0]?.key ?? null)
+    activeKey = nextOwn ? ownAccountKey(nextOwn) : (collectWorkBuddyPluginAccounts(env)[0]?.key ?? null)
   }
   writeOwnAccountStore({ activeKey, accounts: store.accounts }, env)
   return target

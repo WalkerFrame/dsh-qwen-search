@@ -29,7 +29,9 @@ It registers three providers:
   If the WorkBuddy plugin is not installed on the host, the router uses a **native
   WorkBuddy bridge**: it reads the access token from the WorkBuddy credential vault
   (`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`, normally written by
-  `dsh-connect-workbuddy`) and calls `https://copilot.tencent.com/agenttool/v1/search`
+  `dsh-connect-workbuddy`) or its per-region copies
+  (`$DSH_HOME/.workbuddy-auth.<region>.json`, written by `dsh-go-workbuddy` on
+  DSH Go) and calls `https://copilot.tencent.com/agenttool/v1/search`
   directly with `Authorization: Bearer <accessToken>`. Copy that vault file (or point
   `DSH_WORKBUDDY_VAULT_DIR` at its directory) to use WorkBuddy search on a host where
   `dsh-connect-workbuddy` is not installed.
@@ -46,8 +48,11 @@ It registers three providers:
   same page works on DSH mobile. Accounts saved here live in
   `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json` (mode 0600, with
   `workbuddy-auth.json` kept as a mirror of the active account). Accounts saved by
-  `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault` are also listed, marked
-  **WorkBuddy 插件** and read-only; sign those out in **Settings → WorkBuddy**.
+  `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault`, and the
+  `$DSH_HOME/.workbuddy-auth.<region>.json` copies written by `dsh-go-workbuddy`
+  on DSH Go, are also listed, marked **WorkBuddy 插件** and read-only; sign those
+  out in **Settings → WorkBuddy** (or the WB panel/capsule on the phone). On
+  DSH Go, signing in once in `dsh-go-workbuddy` is enough for this plugin too.
 
   On a headless host (or from a terminal) the same flow is available as a script:
 

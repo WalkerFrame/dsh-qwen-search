@@ -29,6 +29,7 @@
 - **退出登录**：退出当前选中的本插件账号；如果还有别的账号，会自动切到下一个；没有就变未登录。
 - **删除**：对非当前使用的本插件账号可直接删除，不动当前账号。
 - 标有 **WorkBuddy 插件** 的账号来自 `dsh-connect-workbuddy`（`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`），只能查看或切换使用，不能在本页删除/退出；页面会提示到 **设置 → WorkBuddy** 里退出登录。
+- **兼容手机上的 `dsh-go-workbuddy`**：手机上安装并在它里面登录 WorkBuddy 后，本插件会自动读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（列表中标为「WorkBuddy 插件」，只读），并优先使用它注册的 `dsh-connect-workbuddy-search` 搜索提供方。电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样自动兼容。
 
 本插件登录的账号保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`（权限 0600）；`workbuddy-auth.json` 保留为当前账号的镜像，兼容旧版本。开关状态保存在同目录的 `settings.json`。
 
