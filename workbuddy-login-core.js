@@ -430,10 +430,26 @@ export function workBuddySearchEnabled(env = process.env) {
   return readWorkBuddySettings(env).workbuddyEnabled !== false
 }
 
+function writeWorkBuddySettings(settings, env = process.env) {
+  mkdirSync(pluginDataDir(env), { recursive: true })
+  writeFileSync(workBuddySettingsFile(env), JSON.stringify(settings, null, 2), { mode: 0o600 })
+}
+
 export function setWorkBuddySearchEnabled(enabled, env = process.env) {
   const settings = readWorkBuddySettings(env)
   settings.workbuddyEnabled = enabled !== false
-  mkdirSync(pluginDataDir(env), { recursive: true })
-  writeFileSync(workBuddySettingsFile(env), JSON.stringify(settings, null, 2), { mode: 0o600 })
+  writeWorkBuddySettings(settings, env)
   return settings.workbuddyEnabled
+}
+
+/** Show or hide the "WorkBuddy 登录" entry in the Settings sidebar. Defaults to shown. */
+export function workBuddySidebarVisible(env = process.env) {
+  return readWorkBuddySettings(env).sidebarVisible !== false
+}
+
+export function setWorkBuddySidebarVisible(visible, env = process.env) {
+  const settings = readWorkBuddySettings(env)
+  settings.sidebarVisible = visible !== false
+  writeWorkBuddySettings(settings, env)
+  return settings.sidebarVisible
 }

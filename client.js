@@ -22,10 +22,23 @@ window.__ModuleLoader__.load({
     const ROUTE = '/plugins/dsh-qwen-search/workbuddy-login'
     const POLL_MS = 2000
 
+    // Shared by every panel instance and the slot-registration controller.
+    const sidebarState = { visible: true, listeners: new Set() }
+    function publishSidebarVisibility(visible) {
+      const next = visible !== false
+      sidebarState.visible = next
+      for (const listener of Array.from(sidebarState.listeners)) {
+        try { listener(next) } catch {}
+      }
+    }
+
     const zh = {
       'nav.label': 'WorkBuddy 登录',
       'title': 'WorkBuddy 登录',
       'intro': '登录 WorkBuddy 后，联网搜索会优先使用 WorkBuddy（快、带摘要），不需要安装 dsh-connect-workbuddy 插件。',
+      'sidebarToggleTitle': '在设置侧栏显示「WorkBuddy 登录」',
+      'sidebarToggleHint': '关闭后，点头像进入设置时侧栏不再显示「WorkBuddy 登录」入口；在本页（插件 → Qwen 联网搜索 → 设置）仍可重新打开。',
+      'sidebarFailed': '切换侧栏入口失败：{message}',
       'toggleTitle': '优先使用 WorkBuddy 搜索',
       'toggleHint': '开启时联网搜索优先走 WorkBuddy；关闭后不使用 WorkBuddy，按当前模型路由回退到千问 / DeepSeek。登录凭据会保留。',
       'toggleFailed': '切换开关失败：{message}',
@@ -74,6 +87,9 @@ window.__ModuleLoader__.load({
       'nav.label': 'WorkBuddy sign-in',
       'title': 'WorkBuddy sign-in',
       'intro': 'After signing in, web search prefers WorkBuddy (fast, with snippets). The dsh-connect-workbuddy plugin is not required.',
+      'sidebarToggleTitle': 'Show “WorkBuddy sign-in” in the Settings sidebar',
+      'sidebarToggleHint': 'When off, the Settings sidebar (after clicking your avatar) no longer lists WorkBuddy sign-in. You can turn it back on here on this plugin’s Settings tab.',
+      'sidebarFailed': 'Could not change the sidebar entry: {message}',
       'toggleTitle': 'Prefer WorkBuddy search',
       'toggleHint': 'When on, web search uses WorkBuddy first. When off, WorkBuddy is not used and search falls back by model route to Qwen or DeepSeek. Saved accounts are kept.',
       'toggleFailed': 'Could not change the switch: {message}',
@@ -275,6 +291,17 @@ window.__ModuleLoader__.load({
         }
       }, [refreshStatus])
 
+      // Keep every mounted panel in sync when the sidebar-entry switch changes.
+      useEffect(() => {
+        const listener = (visible) => {
+          setStatus((prev) => (prev.phase === 'ready'
+            ? { phase: 'ready', data: Object.assign({}, prev.data, { sidebarVisible: visible }) }
+            : prev))
+        }
+        sidebarState.listeners.add(listener)
+        return () => { sidebarState.listeners.delete(listener) }
+      }, [])
+
       // Poll the Host while the sign-in dialog is waiting for the user.
       useEffect(() => {
         if (!modal.open || modal.phase !== 'waiting' || !modal.login) return undefined
@@ -379,6 +406,26 @@ window.__ModuleLoader__.load({
         await postAction('toggle', { enabled: next }, 'toggle', 'toggleFailed')
       }
 
+      async function toggleSidebarEntry() {
+        const st = status.phase === 'ready' ? status.data : null
+        if (!st || busy) return
+        const next = st.sidebarVisible === false
+        setNotice('')
+        setBusy('sidebar')
+        try {
+          const data = await requestJson(ROUTE + '?action=sidebar', {
+            method: 'POST', body: JSON.stringify({ enabled: next }),
+          })
+          const nextStatus = statusFromResponse(data)
+          setStatus({ phase: 'ready', data: nextStatus })
+          publishSidebarVisibility(nextStatus.sidebarVisible !== false)
+        } catch (error) {
+          setNotice(t('sidebarFailed', { message: errorMessage(error) }))
+        } finally {
+          setBusy('')
+        }
+      }
+
       async function switchAccount(key) {
         if (busy) return
         await postAction('switch', { key }, 'switch:' + key, 'switchFailed')
@@ -399,6 +446,7 @@ window.__ModuleLoader__.load({
       const accounts = st && Array.isArray(st.accounts) ? st.accounts : []
       const active = accounts.find((a) => a.active) || null
       const isEnabled = !st || st.workbuddyEnabled !== false
+      const sidebarVisible = !st || st.sidebarVisible !== false
       const regionLabel = (region) => (region === 'global' ? t('regionGlobal') : t('regionCn'))
       const hasVault = accounts.some((a) => a.source !== 'plugin')
       const hasOwnAccounts = accounts.some((a) => a.source === 'plugin')
@@ -416,6 +464,19 @@ window.__ModuleLoader__.load({
           e('button', { type: 'button', style: styles.btn, onClick: refreshStatus }, t('retry')),
         ))
       } else {
+        // Show/hide the "WorkBuddy 登录" entry in the Settings sidebar.
+        children.push(e('div', { key: 'sidebar-toggle', style: styles.toggleRow },
+          e('div', { style: styles.toggleText },
+            e('div', { style: styles.toggleTitle }, t('sidebarToggleTitle')),
+            e('p', { style: styles.hint }, t('sidebarToggleHint')),
+          ),
+          e('button', {
+            type: 'button', role: 'switch', 'aria-checked': sidebarVisible, 'aria-label': t('sidebarToggleTitle'),
+            disabled: busy === 'sidebar', onClick: toggleSidebarEntry,
+            style: Object.assign({}, styles.switchTrack(sidebarVisible), busy === 'sidebar' ? { opacity: 0.6 } : null),
+          }, e('span', { style: styles.switchThumb(sidebarVisible) })),
+        ))
+
         // Master switch: prefer WorkBuddy search or not.
         children.push(e('div', { key: 'toggle', style: styles.toggleRow },
           e('div', { style: styles.toggleText },
@@ -578,24 +639,60 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NAMESPACE, { zh, en }), 'dsh-qwen-search: settings copy')
         const t = ctx.locale.bind(NAMESPACE)
 
-        // Settings sidebar entry.
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section',
-          id: SECTION_ID,
-          order: 36,
-          label: () => t('nav.label'),
-          locale: NAMESPACE,
-          inject: () => ({ t }),
-        }, WorkBuddyLoginSection))
-        try {
-          ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-            name: 'settings.section.icon',
-            id: SECTION_ID,
-            locale: NAMESPACE,
-          }, SignInIcon))
-        } catch {
-          // Icon is optional.
+        // Settings sidebar entry, registered/disposed dynamically so the
+        // "show in sidebar" switch can hide it without a reload.
+        const sidebarEntries = { dispose: null, disposeIcon: null, applied: null }
+        const applySidebarVisibility = (visible) => {
+          const wanted = visible !== false
+          if (sidebarEntries.applied === wanted) return
+          sidebarEntries.applied = wanted
+          if (wanted) {
+            sidebarEntries.dispose = ctx.slots.inject('settings.section', () => ctx.slots.register({
+              name: 'settings.section',
+              id: SECTION_ID,
+              order: 36,
+              label: () => t('nav.label'),
+              locale: NAMESPACE,
+              inject: () => ({ t }),
+            }, WorkBuddyLoginSection))
+            try {
+              sidebarEntries.disposeIcon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+                name: 'settings.section.icon',
+                id: SECTION_ID,
+                locale: NAMESPACE,
+              }, SignInIcon))
+            } catch {
+              sidebarEntries.disposeIcon = null
+            }
+          } else {
+            try { if (typeof sidebarEntries.disposeIcon === 'function') sidebarEntries.disposeIcon() } catch {}
+            try { if (typeof sidebarEntries.dispose === 'function') sidebarEntries.dispose() } catch {}
+            sidebarEntries.disposeIcon = null
+            sidebarEntries.dispose = null
+          }
         }
+        ctx.effect(() => {
+          const listener = (visible) => applySidebarVisibility(visible)
+          sidebarState.listeners.add(listener)
+          return () => {
+            sidebarState.listeners.delete(listener)
+            try { if (typeof sidebarEntries.disposeIcon === 'function') sidebarEntries.disposeIcon() } catch {}
+            try { if (typeof sidebarEntries.dispose === 'function') sidebarEntries.dispose() } catch {}
+            sidebarEntries.disposeIcon = null
+            sidebarEntries.dispose = null
+            sidebarEntries.applied = null
+          }
+        }, 'dsh-qwen-search: sidebar entry visibility')
+        // Default to shown; then apply the saved preference from the Host.
+        applySidebarVisibility(sidebarState.visible)
+        requestJson(ROUTE, { method: 'GET' }).then((data) => {
+          const status = statusFromResponse(data)
+          const visible = status.sidebarVisible !== false
+          sidebarState.visible = visible
+          applySidebarVisibility(visible)
+        }).catch(() => {
+          // Host route unreachable: keep the entry shown.
+        })
 
         // The plugin's own Settings tab on its Plugins page (bundle page).
         const BundleSettingsEntry = (props) => {

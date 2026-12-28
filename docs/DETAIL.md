@@ -29,6 +29,9 @@ offers:
 
 - **优先使用 WorkBuddy 搜索** master switch: when off, WorkBuddy is not used and
   search falls back by model route; saved accounts are kept.
+- **在设置侧栏显示「WorkBuddy 登录」** switch: shows or hides the WorkBuddy sign-in
+  entry in the Settings sidebar; it can always be turned back on from the plugin's
+  own Settings tab.
 - **登录 WorkBuddy / 添加账号**: opens the browser authorization URL and polls until
   the sign-in completes; the account is saved and made active.
 - Account list with active marker and source; **使用** switches the active account;

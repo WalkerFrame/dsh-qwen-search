@@ -16,6 +16,8 @@ import {
   logoutWorkBuddyAccount,
   workBuddySearchEnabled,
   setWorkBuddySearchEnabled,
+  workBuddySidebarVisible,
+  setWorkBuddySidebarVisible,
   readWorkBuddyVaultAccounts,
 } from '../workbuddy-login-core.js'
 import {
@@ -84,6 +86,7 @@ assert.equal(JSON.parse(readFileSync(mirror, 'utf8')).nickname, '测试账号')
 let status = workBuddyLoginStatus(envA)
 assert.equal(status.loggedIn, true)
 assert.equal(status.workbuddyEnabled, true)
+assert.equal(status.sidebarVisible, true)
 assert.equal(status.source, 'plugin')
 assert.equal(status.nickname, '测试账号')
 assert.equal(status.accounts.length, 1)
@@ -169,6 +172,14 @@ setWorkBuddySearchEnabled(true, envA)
 await router.search({ query: 'x', llmProvider: 'qwen-token-plan-cn' })
 assert.deepEqual(calls, ['workbuddy', 'qwen', 'workbuddy'])
 
+// --- Settings sidebar entry visibility setting --------------------------------
+assert.equal(workBuddySidebarVisible(envA), true)
+setWorkBuddySidebarVisible(false, envA)
+assert.equal(workBuddySidebarVisible(envA), false)
+assert.equal(workBuddyLoginStatus(envA).sidebarVisible, false)
+setWorkBuddySidebarVisible(true, envA)
+assert.equal(workBuddyLoginStatus(envA).sidebarVisible, true)
+
 // --- Host route: status / start / poll / add / switch / logout / toggle --------
 stateSeq = 0
 readyStates.clear()
@@ -202,6 +213,7 @@ let res = await call()
 assert.equal(res.status, 200)
 assert.equal(res.data.loggedIn, false)
 assert.equal(res.data.workbuddyEnabled, true)
+assert.equal(res.data.sidebarVisible, true)
 assert.deepEqual(res.data.accounts, [])
 
 const cross = await call({
@@ -258,6 +270,13 @@ res = await call()
 assert.equal(res.data.workbuddyEnabled, false)
 res = await call({ method: 'POST', url: postUrl('toggle'), body: { enabled: true }, headers: sameOrigin })
 assert.equal(res.data.status.workbuddyEnabled, true)
+
+res = await call({ method: 'POST', url: postUrl('sidebar'), body: { enabled: false }, headers: sameOrigin })
+assert.equal(res.data.status.sidebarVisible, false)
+res = await call()
+assert.equal(res.data.sidebarVisible, false)
+res = await call({ method: 'POST', url: postUrl('sidebar'), body: { enabled: true }, headers: sameOrigin })
+assert.equal(res.data.status.sidebarVisible, true)
 
 rmSync(root, { recursive: true, force: true })
 console.log('workbuddy-login: multi-account + toggle + settings login flow ok')

@@ -25,6 +25,8 @@ import {
   logoutWorkBuddyAccount,
   workBuddySearchEnabled,
   setWorkBuddySearchEnabled,
+  workBuddySidebarVisible,
+  setWorkBuddySidebarVisible,
   WORKBUDDY_LOGIN_TIMEOUT_MS,
 } from './workbuddy-login-core.js'
 
@@ -673,6 +675,7 @@ export function workBuddyLoginStatus(env = process.env) {
   return {
     loggedIn: accounts.length > 0,
     workbuddyEnabled: workBuddySearchEnabled(env),
+    sidebarVisible: workBuddySidebarVisible(env),
     activeKey: active ? active.key : null,
     source: active ? active.source : null,
     region: active?.region ?? 'cn',
@@ -830,6 +833,10 @@ export function createWorkBuddyLoginHandler(env = process.env) {
       }
       if (action === 'toggle') {
         setWorkBuddySearchEnabled(body.enabled !== false, env)
+        return sendJson(res, 200, { ok: true, status: workBuddyLoginStatus(env) })
+      }
+      if (action === 'sidebar') {
+        setWorkBuddySidebarVisible(body.enabled !== false, env)
         return sendJson(res, 200, { ok: true, status: workBuddyLoginStatus(env) })
       }
       return sendJson(res, 400, { error: 'unknown action' })

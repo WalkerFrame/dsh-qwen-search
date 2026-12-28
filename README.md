@@ -37,7 +37,9 @@ It registers three providers:
   **Signing in without `dsh-connect-workbuddy`:** the same **WorkBuddy 登录** panel
   appears in two places — **Settings → WorkBuddy 登录** and the plugin's own
   **Plugins → Qwen 联网搜索 → 设置** tab. It has a **优先使用 WorkBuddy 搜索** master
-  switch (off = skip WorkBuddy and fall back by model route), **登录 WorkBuddy** /
+  switch (off = skip WorkBuddy and fall back by model route), a **在设置侧栏显示
+  「WorkBuddy 登录」** switch that shows or hides the Settings-sidebar entry,
+  **登录 WorkBuddy** /
   **添加账号**, the account list, **使用** (switch the active account), **删除**, and
   **退出登录** (signs out the active account; another saved account becomes active).
   The login dialog opens the browser authorization URL and polls automatically; the
