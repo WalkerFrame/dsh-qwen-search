@@ -14,15 +14,21 @@
 
 ## 登录 WorkBuddy（不需要安装 dsh-connect-workbuddy）
 
-在装有本插件的 DSH 宿主上运行：
+**在 DSH 设置里登录（手机、桌面都能用）：** 打开 **设置 → WorkBuddy 登录**，点击 **登录 WorkBuddy**，
+在弹窗里点 **打开 WorkBuddy 登录页**，在浏览器中完成登录（扫码或账号登录）。
+页面会自动轮询，登录成功后显示「已登录」，之后联网搜索优先走 WorkBuddy。同一页还能重新登录、退出登录（只清除本插件自己的凭据）。
+
+登录态保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json`（权限 0600）。
+本插件也会读取 `dsh-connect-workbuddy` 的凭据库 `$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`。
+登录过期后在同一页重新登录即可。
+
+没有图形界面的宿主（或喜欢用终端）也可以运行：
 
 ```bash
 node node_modules/dsh-qwen-search/workbuddy-login.mjs
 ```
 
-按提示在浏览器里完成 WorkBuddy 登录（扫码或账号登录）。登录态保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json`（权限 0600）。
-本插件也会读取 `dsh-connect-workbuddy` 的凭据库 `$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`。
-登录过期后重新运行上面命令即可。可选参数：`--region cn|global`、`--no-open`、`--start-only`。
+按提示在浏览器里完成登录。可选参数：`--region cn|global`、`--no-open`、`--start-only`。
 
 ## 安装
 

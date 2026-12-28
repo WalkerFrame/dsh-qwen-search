@@ -34,16 +34,21 @@ It registers three providers:
   `DSH_WORKBUDDY_VAULT_DIR` at its directory) to use WorkBuddy search on a host where
   `dsh-connect-workbuddy` is not installed.
 
-  **Signing in without `dsh-connect-workbuddy`:** run the bundled login helper
+  **Signing in without `dsh-connect-workbuddy`:** open DSH **Settings → WorkBuddy
+  登录**, click **登录 WorkBuddy**, and finish the sign-in in the browser page that
+  opens (QR code or account login). The dialog polls the Host and updates
+  automatically; the same settings page works on DSH mobile. It saves the credential
+  to `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json` (mode 0600), which the native
+  WorkBuddy bridge reads automatically. **Exit sign-in** on that page removes only
+  this plugin's own credential.
+
+  On a headless host (or from a terminal) the same flow is available as a script:
 
   ```bash
   node node_modules/dsh-qwen-search/workbuddy-login.mjs
   ```
 
-  It requests a WorkBuddy sign-in state, opens (or prints) the browser authorization
-  URL, polls until you finish the login, and saves the credential to
-  `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json` (mode 0600). The native WorkBuddy
-  bridge reads that file automatically — the other plugin is then not needed.
+  It opens (or prints) the same browser authorization URL and saves the same file.
   Options: `--region cn|global`, `--base URL`, `--no-open`, `--start-only`.
 - `qwen-web-extractor` — `web_fetch` via Qwen Responses API `web_search` + `web_extractor`
   (thinking on). It returns the extracted page body (`web_extractor_call.output`,

@@ -17,6 +17,15 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import {
+  startWorkBuddyLogin,
+  pollWorkBuddyLoginOnce,
+  saveWorkBuddyCredential,
+  readWorkBuddyLoginRecord,
+  clearWorkBuddyLoginRecord,
+  WORKBUDDY_LOGIN_TIMEOUT_MS,
+} from './workbuddy-login-core.js'
 
 export const name = 'web-search-qwen'
 
@@ -31,6 +40,7 @@ export const ROUTER_PROVIDER_ID = 'dsh-qwen-websearch-auto'
 export const FETCH_PROVIDER_ID = 'qwen-web-extractor'
 const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
 const WORKBUDDY_SEARCH_BASE = 'https://copilot.tencent.com'
+const WORKBUDDY_LOGIN_ROUTE = '/plugins/dsh-qwen-search/workbuddy-login'
 const OFFICIAL_SEARCH_ID = 'deepseek-official'
 const SEARCH_API_ID = 'deepseek-search-api'
 
@@ -676,11 +686,178 @@ export function createRouterProvider(ctx, qwenProvider) {
   return router
 }
 
+/** Current WorkBuddy login state as seen by the router (plugin login first, then vault). */
+export function workBuddyLoginStatus(env = process.env) {
+  const own = readWorkBuddyLoginRecord(env)
+  if (own && typeof own.accessToken === 'string' && own.accessToken.length > 20) {
+    return {
+      loggedIn: true,
+      source: 'plugin',
+      region: typeof own.region === 'string' ? own.region : 'cn',
+      accountId: typeof own.accountId === 'string' ? own.accountId : '',
+      nickname: typeof own.nickname === 'string' ? own.nickname : '',
+      expiresAt: Number(own.expiresAt) || 0,
+    }
+  }
+  const tokens = readWorkBuddyTokens(env)
+  if (tokens.length > 0) {
+    return {
+      loggedIn: true,
+      source: 'vault',
+      region: tokens[0].region,
+      accountId: tokens[0].accountId || '',
+      nickname: '',
+      expiresAt: 0,
+    }
+  }
+  return { loggedIn: false, source: null }
+}
+
+function sendJson(res, status, body) {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
+  res.end(JSON.stringify(body))
+}
+
+function readRequestJson(req, limitBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limitBytes) {
+        const error = new Error('request body too large')
+        error.statusCode = 413
+        reject(error)
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (size === 0) return resolve({})
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {})
+      } catch {
+        const error = new Error('invalid JSON body')
+        error.statusCode = 400
+        reject(error)
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function isSameOriginRequest(req) {
+  const origin = req.headers?.origin
+  if (!origin) return true
+  let originHost
+  try {
+    originHost = new URL(origin).host.toLowerCase()
+  } catch {
+    return false
+  }
+  const candidates = [req.headers?.host, req.headers?.['x-forwarded-host']]
+    .flatMap((value) => String(value ?? '').split(','))
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean)
+  return candidates.includes(originHost)
+}
+
+/**
+ * Host handler behind the settings UI.
+ *   GET  ?             -> login status
+ *   POST ?action=start -> { loginId, authUrl, expiresAt }
+ *   POST ?action=poll  -> { done:false } | { done:true, account } | { done:true, error }
+ *   POST ?action=logout-> clears only this plugin's own credential
+ */
+export function createWorkBuddyLoginHandler(env = process.env) {
+  const sessions = new Map()
+  return async function handleWorkBuddyLoginRequest(req, res) {
+    try {
+      const parsedUrl = new URL(req.url || '/', 'http://localhost')
+      const action = parsedUrl.searchParams.get('action') || ''
+      if (req.method === 'GET') return sendJson(res, 200, workBuddyLoginStatus(env))
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+      if (!isSameOriginRequest(req)) return sendJson(res, 403, { error: 'cross-origin request rejected' })
+      let body = {}
+      if (String(req.headers?.['content-type'] || '').toLowerCase().includes('application/json')) {
+        body = await readRequestJson(req)
+      }
+      if (action === 'start') {
+        const region = body.region === 'global' ? 'global' : 'cn'
+        const base = typeof body.base === 'string' ? body.base : ''
+        const session = await startWorkBuddyLogin({ region, base })
+        const now = Date.now()
+        for (const [id, entry] of sessions) if (entry.expiresAt <= now) sessions.delete(id)
+        const loginId = `wb_${randomUUID().replaceAll('-', '')}`
+        const expiresAt = now + WORKBUDDY_LOGIN_TIMEOUT_MS
+        sessions.set(loginId, { ...session, expiresAt })
+        return sendJson(res, 200, { loginId, authUrl: session.authUrl, region: session.region, expiresAt })
+      }
+      if (action === 'poll') {
+        const loginId = String(body.loginId || '')
+        const session = sessions.get(loginId)
+        if (!session) return sendJson(res, 200, { done: true, error: '登录会话已失效，请重新开始。' })
+        if (session.expiresAt <= Date.now()) {
+          sessions.delete(loginId)
+          return sendJson(res, 200, { done: true, error: '登录超时，请重新开始。' })
+        }
+        let result
+        try {
+          result = await pollWorkBuddyLoginOnce(session)
+        } catch {
+          return sendJson(res, 200, { done: false })
+        }
+        if (!result.done) return sendJson(res, 200, { done: false })
+        sessions.delete(loginId)
+        const credential = result.credential
+        saveWorkBuddyCredential(credential, env)
+        return sendJson(res, 200, {
+          done: true,
+          account: {
+            nickname: credential.nickname,
+            accountId: credential.accountId,
+            region: credential.region,
+            expiresAt: credential.expiresAt,
+          },
+        })
+      }
+      if (action === 'logout') {
+        clearWorkBuddyLoginRecord(env)
+        return sendJson(res, 200, { ok: true, status: workBuddyLoginStatus(env) })
+      }
+      return sendJson(res, 400, { error: 'unknown action' })
+    } catch (error) {
+      return sendJson(res, error?.statusCode || 500, { error: String(error?.message ?? error).slice(0, 300) })
+    }
+  }
+}
+
 export function apply(ctx, config = {}) {
   const qwen = providerFor(ctx, config)
   ctx.web.registerSearchProvider(qwen)
   ctx.web.registerSearchProvider(createRouterProvider(ctx, qwen))
   if (typeof ctx.web.registerFetchProvider === 'function') {
     ctx.web.registerFetchProvider(fetchProviderFor(ctx, config))
+  }
+  // Settings page login route (optional: only where the Host exposes webServer).
+  try {
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['webServer'], (webCtx) => {
+        const webServer = webCtx?.webServer
+        if (!webServer || typeof webServer.register !== 'function') return
+        webCtx.effect(() => webServer.register({
+          kind: 'exact',
+          path: WORKBUDDY_LOGIN_ROUTE,
+          handler: createWorkBuddyLoginHandler(process.env),
+        }))
+      })
+    }
+  } catch (error) {
+    try {
+      ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy login UI route unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+    } catch {}
   }
 }
