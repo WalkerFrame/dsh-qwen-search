@@ -48,7 +48,8 @@ fetchImpl = reply(200, qwenAnswer)
 {
   const { provider, state } = makeContext()
   const result = await provider.search(request)
-  assert.equal(result.content, 'QWEN_ANSWER')
+  // The Qwen answer text is intentionally dropped: only structured sources remain.
+  assert.equal(result.content, undefined)
   assert.equal(result.sources[0].url, 'https://qwen.example/a')
   assert.equal(state.fallbackCalls, 0)
 }

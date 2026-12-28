@@ -5,13 +5,28 @@
 Community fork of [Archerkattri/dsh-qwen-websearch](https://github.com/Archerkattri/dsh-qwen-websearch)
 with automatic quota fallback. Published on npm as `dsh-qwen-search`.
 
-Web search for **DeepSeek Harness (dsh)** backed by **Qwen Token Plan**.
+Web search and page fetch for **DeepSeek Harness (dsh)** backed by **Qwen Token Plan**.
 
-It registers a DSH `WebSearchProvider` that runs Qwen's native web search
-(Responses API + built-in `web_search` tool) on your Token Plan credits and
-summarizes results with **Qwen3.8 Flash**, returning the search call's own
-source URLs as citations. Normally no DeepSeek per-search endpoint is used;
-only quota-exhaustion errors hand the search to DSH's official DeepSeek Search API.
+It registers three providers:
+
+- `qwen-token-plan` — Qwen native web search (Responses API + built-in `web_search`).
+  `web_search` returns **structured sources only**: the search call's source URLs
+  (page titles are fetched best-effort from each page), and Qwen's model answer
+  text is intentionally dropped instead of being returned as a summary.
+- `dsh-qwen-websearch-auto` — a **model-route router** (selected in the bundle patch).
+  Each search is dispatched by the current model route (`request.llmProvider`):
+  `qwen-token-plan*` → Qwen, `workbuddy*` → `dsh-connect-workbuddy-search`,
+  `deepseek-official` / `deepseek-account` → `deepseek-official`, other `deepseek*`
+  → `deepseek-search-api`, unknown routes → Qwen. A missing/unavailable target provider
+  falls back to Qwen.
+- `qwen-web-extractor` — `web_fetch` via Qwen Responses API `web_search` + `web_extractor`
+  (thinking on). It returns the extracted page body (`web_extractor_call.output`,
+  capped by `maxFetchChars`), never the model summary.
+
+Normally no DeepSeek per-search endpoint is used; only quota-exhaustion errors hand
+the search to DSH's official DeepSeek Search API. Note: WorkBuddy's own web-search
+switch, when enabled, takes over `web.searchProvider`; disable it to let the router
+stay selected.
 
 ## Why this provider
 
@@ -112,6 +127,8 @@ Provider options (row `config`):
 | `maxToolCalls` | `2` | Cap on server-side search calls per query |
 | `systemPrompt` | built in | Search-answer instructions |
 | `fallbackProvider` | `deepseek-search-api` | Registered DSH search provider to run when Qwen reports quota exhaustion; empty string disables the fallback |
+| `maxFetchChars` | `30000` | Cap on page body characters returned by the `qwen-web-extractor` fetch provider |
+| `enrichTitles` | `true` | Best-effort fetch of page `<title>` for Qwen search sources (Qwen only returns URLs) |
 
 Calling Qwen: `POST {baseURL}/responses` with `tools: [{ "type": "web_search" }]`,
 `reasoning_effort`, and `max_tool_calls`.

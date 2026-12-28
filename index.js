@@ -24,6 +24,7 @@ export const PROVIDER_ID = 'qwen-token-plan'
 
 /** Router provider id: dispatches per model route (request.llmProvider). */
 export const ROUTER_PROVIDER_ID = 'dsh-qwen-websearch-auto'
+export const FETCH_PROVIDER_ID = 'qwen-web-extractor'
 const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
 const OFFICIAL_SEARCH_ID = 'deepseek-official'
 const SEARCH_API_ID = 'deepseek-search-api'
@@ -63,6 +64,10 @@ function optionsOf(config) {
     // makes the gateway hang on search queries, so `off` is not offered.
     effort: config?.effort ?? 'low',
     maxToolCalls: config?.maxToolCalls ?? 2,
+    maxFetchChars: Number.isFinite(config?.maxFetchChars) && config.maxFetchChars > 0
+      ? Math.trunc(config.maxFetchChars)
+      : 30000,
+    enrichTitles: config?.enrichTitles !== false,
     fallbackProvider: config?.fallbackProvider === false || config?.fallbackProvider === null
       ? ''
       : config?.fallbackProvider === undefined
@@ -123,7 +128,7 @@ export function extractSources(data) {
   const found = []
   const push = (url, title) => {
     if (typeof url !== 'string' || !url.startsWith('http')) return
-    found.push({ url, title: title || url })
+    found.push(title ? { url, title } : { url })
   }
 
   for (const item of data?.output ?? []) {
@@ -154,6 +159,91 @@ export function extractContent(data) {
         parts.push(part.text)
       }
     }
+  }
+  return parts.length > 0 ? parts.join('\n\n') : undefined
+}
+
+const TITLE_TIMEOUT_MS = 4000
+const TITLE_CONCURRENCY = 4
+
+function decodeHtmlEntities(text) {
+  return String(text)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      try { return String.fromCodePoint(parseInt(hex, 16)) } catch { return '' }
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      try { return String.fromCodePoint(Number(dec)) } catch { return '' }
+    })
+}
+
+async function fetchPageTitle(url, signal) {
+  try {
+    const timeout = AbortSignal.timeout(TITLE_TIMEOUT_MS)
+    const requestSignal = signal !== undefined ? AbortSignal.any([signal, timeout]) : timeout
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36' },
+      signal: requestSignal,
+    })
+    if (!response.ok) return ''
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType && !/text\/html/i.test(contentType)) return ''
+    const body = await response.text()
+    const match = body.match(/<title[^>]*>([\s\S]{0,500}?)<\/title>/i)
+    if (!match) return ''
+    return decodeHtmlEntities(match[1].replace(/\s+/g, ' ').trim()).slice(0, 120) || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Best-effort page titles for Qwen web_search sources. Qwen's source list carries
+ * URLs only; without this, DSH would display the bare hostname as each title.
+ * Never throws and never blocks the search on a slow page.
+ */
+export async function enrichSourceTitles(sources, limit, signal) {
+  const max = Number.isFinite(limit) && limit > 0 ? Math.min(Math.trunc(limit), 12) : 10
+  const pending = sources.slice(0, max).filter((source) => !source.title)
+  for (let i = 0; i < pending.length; i += TITLE_CONCURRENCY) {
+    await Promise.allSettled(pending.slice(i, i + TITLE_CONCURRENCY).map(async (source) => {
+      const title = await fetchPageTitle(source.url, signal)
+      if (title) source.title = title
+    }))
+  }
+  return sources
+}
+
+/** Strip the web_extractor wrapper text so the page body starts at the evidence. */
+export function cleanExtractorText(text) {
+  let t = String(text ?? '').trim()
+  if (!t) return ''
+  t = t.replace(/^This is the vanilla extracted tool response:\s*/i, '')
+  const marker = t.search(/Evidence in page:/i)
+  if (marker >= 0) {
+    t = t.slice(marker + 'Evidence in page:'.length).trim()
+  } else {
+    const match = t.match(/^The useful information in[\s\S]{0,300}?as follows:\s*/i)
+    if (match) t = t.slice(match[0].length).trim()
+  }
+  return t
+}
+
+/** Collect the page body from every web_extractor_call in a Responses payload. */
+export function extractExtractorOutput(data) {
+  const parts = []
+  for (const item of data?.output ?? []) {
+    if (item?.type !== 'web_extractor_call') continue
+    if (typeof item.output !== 'string') continue
+    const cleaned = cleanExtractorText(item.output)
+    if (cleaned) parts.push(cleaned)
   }
   return parts.length > 0 ? parts.join('\n\n') : undefined
 }
@@ -228,10 +318,114 @@ async function queryQwen(ctx, options, request, signal) {
     throw error
   }
 
+  const sources = extractSources(data)
+  if (options.enrichTitles) {
+    await enrichSourceTitles(sources, request?.maxResults, signal)
+  }
+  // Structured results only: the model's answer text is intentionally dropped.
+  return { sources, truncated: false }
+}
+
+async function fetchQwenPage(ctx, options, url, signal) {
+  const key = await resolveKey(ctx, options)
+  if (!key) {
+    const error = new Error(
+      `Qwen web fetch needs a Token Plan API key. Store one under "${options.apiKeyEnv}" in Settings → Models, or export it.`,
+    )
+    error.code = 'WEB_PROVIDER_CREDENTIAL_MISSING'
+    throw error
+  }
+
+  const endpoint = `${options.baseURL.replace(/\/+$/, '')}/responses`
+  const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const requestSignal = signal !== undefined ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+  let response
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${key.value}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        model: options.model,
+        input: `访问这个 URL 并提取页面正文：${url}\n只返回页面本身的文字内容，不要总结、不要改写。`,
+        tools: [{ type: 'web_search' }, { type: 'web_extractor' }],
+        enable_thinking: true,
+        reasoning_effort: options.effort,
+      }),
+      signal: requestSignal,
+    })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    const timedOut = timeoutSignal.aborted
+    const wrapped = new Error(
+      timedOut
+        ? `Qwen web fetch timed out after ${REQUEST_TIMEOUT_MS / 1000}s for ${url}.`
+        : `Qwen web fetch request failed: ${String(error?.message ?? error)}`,
+    )
+    wrapped.code = timedOut ? 'WEB_FETCH_TIMEOUT' : 'WEB_FETCH_FAILED'
+    throw wrapped
+  }
+
+  const text = await response.text()
+  if (!response.ok) {
+    const error = new Error(`Qwen web fetch failed (HTTP ${response.status}) for ${url}: ${text.slice(0, 300)}`)
+    error.code = 'WEB_FETCH_FAILED'
+    error.status = response.status
+    error.detail = text
+    throw error
+  }
+
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    const error = new Error('Qwen web fetch returned a non-JSON body.')
+    error.code = 'WEB_FETCH_FAILED'
+    throw error
+  }
+  if (data?.error) {
+    const error = new Error(`Qwen web fetch failed: ${data.error.message ?? JSON.stringify(data.error).slice(0, 300)}`)
+    error.code = 'WEB_FETCH_FAILED'
+    error.status = response.status
+    error.detail = JSON.stringify(data.error)
+    throw error
+  }
+
+  const extracted = extractExtractorOutput(data)
+  if (!extracted) {
+    const error = new Error(`Qwen web_extractor returned no page content for ${url}.`)
+    error.code = 'WEB_FETCH_FAILED'
+    throw error
+  }
+  const truncated = options.maxFetchChars > 0 && extracted.length > options.maxFetchChars
+  const content = truncated ? extracted.slice(0, options.maxFetchChars) : extracted
   return {
-    content: extractContent(data),
-    sources: extractSources(data),
-    truncated: false,
+    url,
+    statusCode: 200,
+    body: { kind: 'text', content },
+    truncated,
+  }
+}
+
+function fetchProviderFor(ctx, config) {
+  const options = optionsOf(config)
+  return {
+    id: FETCH_PROVIDER_ID,
+    title: 'Qwen Token Plan 网页抓取',
+    description: {
+      zh: '用千问 web_extractor 抓取指定 URL 的页面正文（消耗 Token Plan Credits）。',
+      en: 'Fetch page content of a URL through Qwen web_extractor (Token Plan credits).',
+    },
+    available() {
+      return URL.canParse(options.baseURL) && options.model.length > 0
+    },
+    async fetch(request, signal) {
+      return await fetchQwenPage(ctx, options, String(request?.url ?? ''), signal)
+    },
   }
 }
 
@@ -341,4 +535,7 @@ export function apply(ctx, config = {}) {
   const qwen = providerFor(ctx, config)
   ctx.web.registerSearchProvider(qwen)
   ctx.web.registerSearchProvider(createRouterProvider(ctx, qwen))
+  if (typeof ctx.web.registerFetchProvider === 'function') {
+    ctx.web.registerFetchProvider(fetchProviderFor(ctx, config))
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwen-search",
-  "version": "0.1.4",
-  "description": "Qwen Token Plan web search provider for DeepSeek Harness with automatic fallback to the official DeepSeek Search API when Token Plan quota is exhausted",
+  "version": "0.1.5",
+  "description": "Qwen Token Plan web search (structured sources, no AI summary, model-route auto dispatch) and web_extractor page fetch for DeepSeek Harness, with quota fallback to the official DeepSeek Search API",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -49,6 +49,6 @@
     "dsh": ">=0.3.0-rc.2 <0.5.0-0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs"
+    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs && node test/fetch.mjs"
   }
 }

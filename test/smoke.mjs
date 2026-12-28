@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { apply, extractContent, extractSources, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
+import { apply, extractContent, extractSources, PROVIDER_ID, ROUTER_PROVIDER_ID, FETCH_PROVIDER_ID } from '../index.js'
 
 // A Responses payload with two web searches and one message.
 const payload = {
@@ -48,6 +48,7 @@ assert.deepEqual(
   ],
 )
 assert.equal(sources[3].title, 'Docs')
+assert.equal(sources[0].title, undefined)
 assert.equal(extractContent(payload), 'Latest release is picked from the sources.')
 
 assert.equal(extractContent({ output: [] }), undefined)
@@ -55,9 +56,13 @@ assert.deepEqual(extractSources({ output: [] }), [])
 
 // Applying registers the Qwen provider and the routing provider.
 const registered = []
+const registeredFetch = []
 const ctx = {
   get: () => undefined,
-  web: { registerSearchProvider: (provider) => { registered.push(provider) } },
+  web: {
+    registerSearchProvider: (provider) => { registered.push(provider) },
+    registerFetchProvider: (provider) => { registeredFetch.push(provider) },
+  },
   logger: { warn() {}, info() {}, error() {} },
 }
 apply(ctx, { apiKey: 'test-key' })
@@ -72,5 +77,9 @@ assert.equal(typeof qwen.search, 'function')
 assert.equal(typeof router.search, 'function')
 assert.equal(qwen.available(), true)
 assert.equal(router.available(), true)
+assert.equal(registeredFetch.length, 1)
+assert.equal(registeredFetch[0].id, FETCH_PROVIDER_ID)
+assert.equal(registeredFetch[0].id, 'qwen-web-extractor')
+assert.equal(typeof registeredFetch[0].fetch, 'function')
 
 console.log('smoke: dsh-qwen-websearch ok')

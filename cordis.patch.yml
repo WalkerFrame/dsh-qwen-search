@@ -9,7 +9,7 @@
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: dsh-qwen-websearch-auto
-    fetchProvider: http
+    fetchProvider: qwen-web-extractor
 - insert:
     - id: web-search-qwen
       name: 'dsh-qwen-search'
@@ -20,3 +20,4 @@
         effort: low
         maxToolCalls: 2
         fallbackProvider: deepseek-search-api
+        maxFetchChars: 30000
