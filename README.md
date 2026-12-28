@@ -26,6 +26,13 @@ It registers three providers:
   `qwen-token-plan*` → Qwen, `deepseek-official` / `deepseek-account` → `deepseek-official`,
   other `deepseek*` → `deepseek-search-api`, unknown → Qwen. A missing/unavailable target
   provider falls back to Qwen.
+  If the WorkBuddy plugin is not installed on the host, the router uses a **native
+  WorkBuddy bridge**: it reads the access token from the WorkBuddy credential vault
+  (`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`, normally written by
+  `dsh-connect-workbuddy`) and calls `https://copilot.tencent.com/agenttool/v1/search`
+  directly with `Authorization: Bearer <accessToken>`. Copy that vault file (or point
+  `DSH_WORKBUDDY_VAULT_DIR` at its directory) to use WorkBuddy search on a host where
+  `dsh-connect-workbuddy` is not installed.
 - `qwen-web-extractor` — `web_fetch` via Qwen Responses API `web_search` + `web_extractor`
   (thinking on). It returns the extracted page body (`web_extractor_call.output`,
   capped by `maxFetchChars`), never the model summary.

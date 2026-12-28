@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRouterProvider, routeSearchProviderId, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
+
+// No WorkBuddy vault for this unit test: the native bridge must stay inactive here.
+process.env.DSH_WORKBUDDY_VAULT_DIR = join(tmpdir(), `dsh-qwen-search-no-vault-${process.pid}`)
 
 // Route id → fallback provider id (used only when WorkBuddy is unavailable).
 assert.equal(routeSearchProviderId('qwen-token-plan-cn'), PROVIDER_ID)

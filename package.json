@@ -1,6 +1,6 @@
 {
   "name": "dsh-qwen-search",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch and quota fallback",
   "type": "module",
   "exports": {
@@ -49,6 +49,6 @@
     "dsh": ">=0.3.0-rc.2 <0.5.0-0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs && node test/fetch.mjs"
+    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs && node test/fetch.mjs && node test/workbuddy-native.mjs"
   }
 }

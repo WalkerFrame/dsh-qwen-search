@@ -14,6 +14,10 @@
  * now answers server-side scrapes with a bot-challenge page.
  */
 
+import { readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 export const name = 'web-search-qwen'
 
 /** Required service injected from the DSH runtime. */
@@ -26,6 +30,7 @@ export const PROVIDER_ID = 'qwen-token-plan'
 export const ROUTER_PROVIDER_ID = 'dsh-qwen-websearch-auto'
 export const FETCH_PROVIDER_ID = 'qwen-web-extractor'
 const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
+const WORKBUDDY_SEARCH_BASE = 'https://copilot.tencent.com'
 const OFFICIAL_SEARCH_ID = 'deepseek-official'
 const SEARCH_API_ID = 'deepseek-search-api'
 
@@ -503,6 +508,119 @@ function lookupSearchProvider(ctx, id) {
   return undefined
 }
 
+/**
+ * Read WorkBuddy access tokens from the dsh-connect-workbuddy vault
+ * (`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`). Only the access
+ * token is read; nothing is written back.
+ */
+export function readWorkBuddyTokens(env = process.env) {
+  const home = env.DSH_HOME || join(homedir(), '.dsh')
+  const root = env.DSH_WORKBUDDY_VAULT_DIR || join(home, 'workbuddy-vault')
+  const tokens = []
+  for (const region of ['cn', 'global']) {
+    let files = []
+    try { files = readdirSync(join(root, region)) } catch { continue }
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const record = JSON.parse(readFileSync(join(root, region, file), 'utf8'))
+        const token = record?.auth?.accessToken
+        if (typeof token === 'string' && token.length > 20) {
+          tokens.push({
+            region,
+            accessToken: token,
+            accountId: typeof record.accountId === 'string' ? record.accountId : file.replace(/\.json$/, ''),
+          })
+        }
+      } catch {
+        // Unreadable vault entry: try the next one.
+      }
+    }
+  }
+  return tokens
+}
+
+/**
+ * Native WorkBuddy search bridge: the same agenttool endpoint the
+ * dsh-connect-workbuddy provider calls, using the access token found in its
+ * vault. Lets the router use WorkBuddy search on hosts where that plugin is
+ * not installed (only the vault credential needs to be present).
+ */
+export async function queryWorkBuddyNative(request, signal) {
+  const query = String(request?.query ?? '').trim()
+  if (!query) {
+    const error = new Error('query must not be empty')
+    error.code = 'WEB_SEARCH_BAD_QUERY'
+    throw error
+  }
+  const tokens = readWorkBuddyTokens()
+  if (tokens.length === 0) {
+    const error = new Error('No WorkBuddy credential found in the WorkBuddy vault; sign in to WorkBuddy (or copy the vault file) to enable WorkBuddy search.')
+    error.code = 'WEB_WORKBUDDY_CREDENTIAL_MISSING'
+    throw error
+  }
+  let lastError
+  for (const entry of tokens) {
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    const requestSignal = signal !== undefined ? AbortSignal.any([signal, timeout]) : timeout
+    let response
+    try {
+      response = await fetch(`${WORKBUDDY_SEARCH_BASE}/agenttool/v1/search`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${entry.accessToken}`,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query,
+          ...(Number.isFinite(request?.maxResults) && request.maxResults > 0 ? { max_results: request.maxResults } : {}),
+        }),
+        signal: requestSignal,
+      })
+    } catch (error) {
+      lastError = error
+      continue
+    }
+    const text = await response.text()
+    if (!response.ok) {
+      lastError = new Error(`WorkBuddy search failed (HTTP ${response.status}): ${text.slice(0, 200)}`)
+      lastError.status = response.status
+      continue
+    }
+    let data
+    try {
+      data = JSON.parse(text)
+    } catch {
+      lastError = new Error('WorkBuddy search returned a non-JSON body.')
+      continue
+    }
+    const raw = Array.isArray(data?.results) ? data.results : (Array.isArray(data?.data?.results) ? data.data.results : null)
+    if (!raw) {
+      lastError = new Error('WorkBuddy search returned no results array.')
+      continue
+    }
+    const seen = new Set()
+    const sources = []
+    for (const item of raw) {
+      const url = typeof item?.url === 'string' ? item.url.trim() : ''
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
+      seen.add(url)
+      const source = { url }
+      if (typeof item.title === 'string' && item.title.trim()) source.title = item.title.trim()
+      if (typeof item.snippet === 'string' && item.snippet.trim()) source.snippet = item.snippet.trim()
+      if (typeof item.date === 'string' && item.date.trim()) source.publishedAt = item.date.trim()
+      sources.push(source)
+    }
+    return { sources, truncated: false }
+  }
+  if (signal?.aborted) throw lastError ?? new Error('WorkBuddy search aborted')
+  const error = lastError instanceof Error ? lastError : new Error('WorkBuddy search failed')
+  if (!error.code) error.code = 'WEB_SEARCH_FAILED'
+  throw error
+}
+
 /** Router provider: WorkBuddy search first when registered and available; otherwise dispatch by model route. */
 export function createRouterProvider(ctx, qwenProvider) {
   const router = {
@@ -522,6 +640,14 @@ export function createRouterProvider(ctx, qwenProvider) {
       // Highest priority: WorkBuddy search, independent of the model route.
       const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
       if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
+      // WorkBuddy plugin not installed on this host: use its vault credential directly.
+      try {
+        return await queryWorkBuddyNative(request, signal)
+      } catch (error) {
+        try {
+          ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+        } catch {}
+      }
       const wanted = routeSearchProviderId(request?.llmProvider)
       const provider = wanted === ROUTER_PROVIDER_ID
         ? undefined
