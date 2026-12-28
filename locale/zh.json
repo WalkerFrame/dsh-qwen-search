@@ -1,1 +1,1 @@
-{ "meta": { "title": "Qwen 联网搜索", "description": "将 DeepSeek Harness 的 web_search 指向 Qwen Token Plan 原生搜索，由 Qwen3.8 Flash 总结并返回来源链接，不产生 DeepSeek 按次搜索费用。", "detail": "docs/DETAIL.md" } }
+{ "meta": { "title": "Qwen 联网搜索", "description": "WorkBuddy 优先的联网搜索：有 WorkBuddy 登录态时直接走 WorkBuddy 搜索（快、带摘要）；否则按模型路由回退到 Qwen Token Plan / DeepSeek 官方搜索，并支持 web_extractor 网页抓取。", "detail": "docs/DETAIL.zh.md" } }

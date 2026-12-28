@@ -1,1 +1,1 @@
-{ "meta": { "title": "Qwen web search", "description": "Routes DeepSeek Harness web_search through Qwen Token Plan's native search, summarized by Qwen3.8 Flash with source URLs and no DeepSeek per-search fee.", "detail": "docs/DETAIL.md" } }
+{ "meta": { "title": "Qwen web search", "description": "WorkBuddy-first web search for DSH: uses WorkBuddy when its credential is available (fast, with snippets); otherwise falls back by model route to Qwen Token Plan or DeepSeek official search, plus web_extractor page fetch.", "detail": "docs/DETAIL.md" } }
