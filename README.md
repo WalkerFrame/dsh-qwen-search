@@ -34,13 +34,18 @@ It registers three providers:
   `DSH_WORKBUDDY_VAULT_DIR` at its directory) to use WorkBuddy search on a host where
   `dsh-connect-workbuddy` is not installed.
 
-  **Signing in without `dsh-connect-workbuddy`:** open DSH **Settings → WorkBuddy
-  登录**, click **登录 WorkBuddy**, and finish the sign-in in the browser page that
-  opens (QR code or account login). The dialog polls the Host and updates
-  automatically; the same settings page works on DSH mobile. It saves the credential
-  to `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json` (mode 0600), which the native
-  WorkBuddy bridge reads automatically. **Exit sign-in** on that page removes only
-  this plugin's own credential.
+  **Signing in without `dsh-connect-workbuddy`:** the same **WorkBuddy 登录** panel
+  appears in two places — **Settings → WorkBuddy 登录** and the plugin's own
+  **Plugins → Qwen 联网搜索 → 设置** tab. It has a **优先使用 WorkBuddy 搜索** master
+  switch (off = skip WorkBuddy and fall back by model route), **登录 WorkBuddy** /
+  **添加账号**, the account list, **使用** (switch the active account), **删除**, and
+  **退出登录** (signs out the active account; another saved account becomes active).
+  The login dialog opens the browser authorization URL and polls automatically; the
+  same page works on DSH mobile. Accounts saved here live in
+  `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json` (mode 0600, with
+  `workbuddy-auth.json` kept as a mirror of the active account). Accounts saved by
+  `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault` are also listed, marked
+  **WorkBuddy 插件** and read-only; sign those out in **Settings → WorkBuddy**.
 
   On a headless host (or from a terminal) the same flow is available as a script:
 
@@ -48,7 +53,8 @@ It registers three providers:
   node node_modules/dsh-qwen-search/workbuddy-login.mjs
   ```
 
-  It opens (or prints) the same browser authorization URL and saves the same file.
+  It opens (or prints) the same browser authorization URL and adds the account to
+  the same account list.
   Options: `--region cn|global`, `--base URL`, `--no-open`, `--start-only`.
 - `qwen-web-extractor` — `web_fetch` via Qwen Responses API `web_search` + `web_extractor`
   (thinking on). It returns the extracted page body (`web_extractor_call.output`,

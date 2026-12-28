@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -7,59 +7,173 @@ import {
   startWorkBuddyLogin,
   pollWorkBuddyLoginOnce,
   saveWorkBuddyCredential,
+  saveWorkBuddyAccount,
   workBuddyAuthFile,
+  workBuddyAccountsFile,
+  listWorkBuddyAccounts,
+  selectWorkBuddyAccount,
+  removeWorkBuddyAccount,
+  logoutWorkBuddyAccount,
+  workBuddySearchEnabled,
+  setWorkBuddySearchEnabled,
+  readWorkBuddyVaultAccounts,
 } from '../workbuddy-login-core.js'
-import { createWorkBuddyLoginHandler, workBuddyLoginStatus } from '../index.js'
+import {
+  createWorkBuddyLoginHandler,
+  workBuddyLoginStatus,
+  readWorkBuddyTokens,
+  createRouterProvider,
+  PROVIDER_ID,
+} from '../index.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-qwen-search-login-'))
-const env = { DSH_HOME: root, DSH_WORKBUDDY_VAULT_DIR: join(root, 'no-vault') }
-process.env.DSH_HOME = root
-process.env.DSH_WORKBUDDY_VAULT_DIR = env.DSH_WORKBUDDY_VAULT_DIR
+const envA = { DSH_HOME: join(root, 'home-a'), DSH_WORKBUDDY_VAULT_DIR: join(root, 'home-a', 'vault') }
+const envB = { DSH_HOME: join(root, 'home-b'), DSH_WORKBUDDY_VAULT_DIR: join(root, 'home-b', 'vault') }
+process.env.DSH_HOME = envA.DSH_HOME
+process.env.DSH_WORKBUDDY_VAULT_DIR = envA.DSH_WORKBUDDY_VAULT_DIR
 
-let tokenReady = false
+// --- Mock WorkBuddy endpoints -------------------------------------------------
+let stateSeq = 0
+const readyStates = new Set()
 const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } })
 globalThis.fetch = async (url, init) => {
   const target = String(url)
   if (target.includes('/v2/plugin/auth/state')) {
     assert.equal(init?.method, 'POST')
-    return json({ code: 0, data: { state: 'st123', authUrl: 'https://www.codebuddy.cn/login?platform=workbuddy&state=st123' } })
+    const state = `st${++stateSeq}`
+    return json({ code: 0, data: { state, authUrl: `https://www.codebuddy.cn/login?platform=workbuddy&state=${state}` } })
   }
   if (target.includes('/v2/plugin/auth/token')) {
-    if (!tokenReady) return json({ code: 0, data: {} })
+    const state = new URL(target).searchParams.get('state')
+    if (!readyStates.has(state)) return json({ code: 0, data: {} })
     return json({
       code: 0,
-      data: { accessToken: `tok-${'a'.repeat(40)}`, refreshToken: 'ref-1', expiresIn: 3600, domain: 'www.codebuddy.cn' },
+      data: {
+        accessToken: `tok.${state}.${'a'.repeat(40)}`,
+        refreshToken: `ref-${state}`,
+        expiresIn: 3600,
+        domain: 'www.codebuddy.cn',
+      },
     })
   }
   if (target.includes('/v2/plugin/account')) {
-    return json({ code: 0, data: { uid: 'uid-1', nickname: '测试账号', uin: '10001' } })
+    const auth = String(init?.headers?.Authorization || '')
+    const match = /tok\.(st\d+)\./.exec(auth)
+    assert.ok(match, `unexpected Authorization header: ${auth.slice(0, 20)}`)
+    const n = Number(match[1].slice(2))
+    return json({ code: 0, data: { uid: `uid-${n}`, nickname: n === 1 ? '测试账号' : `测试账号${n}`, uin: `1000${n}` } })
   }
   throw new Error(`unexpected fetch ${target}`)
 }
 
-// 1. Core flow: state → auth URL → poll → credential file.
+// --- Core login flow ----------------------------------------------------------
 const session = await startWorkBuddyLogin({ region: 'cn' })
-assert.equal(session.state, 'st123')
-assert.match(session.authUrl, /login\?platform=workbuddy&state=st123/)
+assert.match(session.authUrl, new RegExp(`state=${session.state}`))
 assert.equal((await pollWorkBuddyLoginOnce(session)).done, false)
-tokenReady = true
+readyStates.add(session.state)
 const result = await pollWorkBuddyLoginOnce(session)
 assert.equal(result.done, true)
 assert.equal(result.credential.nickname, '测试账号')
 assert.equal(result.credential.accountId, 'uid-1')
-assert.equal(result.credential.region, 'cn')
-assert.ok(result.credential.expiresAt > Date.now())
-const file = saveWorkBuddyCredential(result.credential, env)
-assert.equal(file, workBuddyAuthFile(env))
-assert.ok(existsSync(file))
-assert.equal(JSON.parse(readFileSync(file, 'utf8')).nickname, '测试账号')
-const status = workBuddyLoginStatus(env)
+const mirror = saveWorkBuddyCredential(result.credential, envA)
+assert.equal(mirror, workBuddyAuthFile(envA))
+assert.ok(existsSync(mirror))
+assert.ok(existsSync(workBuddyAccountsFile(envA)))
+assert.equal(JSON.parse(readFileSync(mirror, 'utf8')).nickname, '测试账号')
+
+let status = workBuddyLoginStatus(envA)
 assert.equal(status.loggedIn, true)
+assert.equal(status.workbuddyEnabled, true)
 assert.equal(status.source, 'plugin')
 assert.equal(status.nickname, '测试账号')
+assert.equal(status.accounts.length, 1)
+assert.equal(status.accounts[0].key, 'own:cn:uid-1')
+assert.equal(status.accounts[0].active, true)
+assert.equal(status.accounts[0].canLogout, true)
 
-// 2. Host route: status → start → poll → status → logout.
-function call(handler, { method = 'GET', url = '/plugins/dsh-qwen-search/workbuddy-login', body, headers = {} } = {}) {
+// --- Multi-account list / switch / remove / logout -----------------------------
+saveWorkBuddyAccount({
+  version: 1, region: 'cn', base: 'https://www.codebuddy.cn', accountId: 'uid-2', nickname: '第二账号',
+  accessToken: `tok.second.${'b'.repeat(40)}`, refreshToken: 'ref2', expiresAt: Date.now() + 3600000, savedAt: Date.now(),
+}, envA)
+let accounts = listWorkBuddyAccounts(envA)
+assert.equal(accounts.length, 2)
+assert.equal(accounts.find((a) => a.active).key, 'own:cn:uid-2')
+let tokens = readWorkBuddyTokens(envA)
+assert.equal(tokens[0].accountId, 'uid-2')
+assert.equal(tokens[0].key, 'own:cn:uid-2')
+assert.equal(JSON.parse(readFileSync(workBuddyAuthFile(envA), 'utf8')).accountId, 'uid-2')
+
+selectWorkBuddyAccount('own:cn:uid-1', envA)
+assert.equal(listWorkBuddyAccounts(envA).find((a) => a.active).key, 'own:cn:uid-1')
+assert.equal(readWorkBuddyTokens(envA)[0].accountId, 'uid-1')
+
+// Removing the active account switches to the remaining account.
+removeWorkBuddyAccount('own:cn:uid-1', envA)
+accounts = listWorkBuddyAccounts(envA)
+assert.equal(accounts.length, 1)
+assert.equal(accounts[0].key, 'own:cn:uid-2')
+assert.equal(accounts[0].active, true)
+assert.equal(JSON.parse(readFileSync(workBuddyAuthFile(envA), 'utf8')).accountId, 'uid-2')
+
+logoutWorkBuddyAccount(envA)
+assert.equal(listWorkBuddyAccounts(envA).length, 0)
+assert.equal(workBuddyLoginStatus(envA).loggedIn, false)
+assert.equal(existsSync(workBuddyAuthFile(envA)), false)
+
+// --- Vault accounts are listed read-only --------------------------------------
+mkdirSync(join(envA.DSH_WORKBUDDY_VAULT_DIR, 'cn'), { recursive: true })
+writeFileSync(join(envA.DSH_WORKBUDDY_VAULT_DIR, 'cn', 'vault-acc.json'), JSON.stringify({
+  version: 1, accountId: 'vault-acc', owner: 'plugin',
+  auth: { accessToken: `tok.vault.${'c'.repeat(40)}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+  account: { uid: 'vault-acc', nickname: '插件里的账号', uin: '123' },
+}))
+const vaultAccounts = readWorkBuddyVaultAccounts(envA)
+assert.equal(vaultAccounts.length, 1)
+assert.equal(vaultAccounts[0].source, 'workbuddy-plugin')
+status = workBuddyLoginStatus(envA)
+assert.equal(status.accounts.length, 1)
+assert.equal(status.accounts[0].key, 'vault:cn:vault-acc')
+assert.equal(status.accounts[0].nickname, '插件里的账号')
+assert.equal(status.accounts[0].canLogout, false)
+assert.equal(status.accounts[0].source, 'workbuddy-plugin')
+assert.throws(() => logoutWorkBuddyAccount(envA), (e) => e.code === 'WORKBUDDY_ACCOUNT_READONLY' && e.statusCode === 409)
+assert.throws(() => removeWorkBuddyAccount('vault:cn:vault-acc', envA), (e) => e.statusCode === 409)
+assert.equal(readWorkBuddyTokens(envA)[0].key, 'vault:cn:vault-acc')
+selectWorkBuddyAccount('vault:cn:vault-acc', envA)
+
+// --- WorkBuddy master switch affects the router --------------------------------
+assert.equal(workBuddySearchEnabled(envA), true)
+let calls = []
+const fakeWorkBuddy = {
+  id: 'dsh-connect-workbuddy-search', available: () => true,
+  async search() { calls.push('workbuddy'); return { sources: [], truncated: false } },
+}
+const fakeQwen = {
+  id: PROVIDER_ID, available: () => true,
+  async search() { calls.push('qwen'); return { sources: [], truncated: false } },
+}
+const router = createRouterProvider({
+  web: { searchProviders: new Map([['dsh-connect-workbuddy-search', fakeWorkBuddy]]) },
+  logger: { warn() {} },
+}, fakeQwen)
+setWorkBuddySearchEnabled(true, envA)
+await router.search({ query: 'x', llmProvider: 'qwen-token-plan-cn' })
+assert.deepEqual(calls, ['workbuddy'])
+setWorkBuddySearchEnabled(false, envA)
+assert.equal(workBuddyLoginStatus(envA).workbuddyEnabled, false)
+await router.search({ query: 'x', llmProvider: 'qwen-token-plan-cn' })
+assert.deepEqual(calls, ['workbuddy', 'qwen'])
+assert.equal(workBuddySearchEnabled(envA), false)
+setWorkBuddySearchEnabled(true, envA)
+await router.search({ query: 'x', llmProvider: 'qwen-token-plan-cn' })
+assert.deepEqual(calls, ['workbuddy', 'qwen', 'workbuddy'])
+
+// --- Host route: status / start / poll / add / switch / logout / toggle --------
+stateSeq = 0
+readyStates.clear()
+const handler = createWorkBuddyLoginHandler(envB)
+function call({ method = 'GET', url = '/plugins/dsh-qwen-search/workbuddy-login', body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = body === undefined ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]
     const req = Readable.from(chunks)
@@ -80,55 +194,70 @@ function call(handler, { method = 'GET', url = '/plugins/dsh-qwen-search/workbud
     Promise.resolve(handler(req, res)).catch(reject)
   })
 }
-
-rmSync(file)
-tokenReady = false
-const handler = createWorkBuddyLoginHandler(env)
 const host = '127.0.0.1:60299'
 const sameOrigin = { origin: `http://${host}`, host, 'content-type': 'application/json' }
+const postUrl = (action) => `/plugins/dsh-qwen-search/workbuddy-login?action=${action}`
 
-const initial = await call(handler)
-assert.equal(initial.status, 200)
-assert.equal(initial.data.loggedIn, false)
+let res = await call()
+assert.equal(res.status, 200)
+assert.equal(res.data.loggedIn, false)
+assert.equal(res.data.workbuddyEnabled, true)
+assert.deepEqual(res.data.accounts, [])
 
-const cross = await call(handler, {
-  method: 'POST', url: '/plugins/dsh-qwen-search/workbuddy-login?action=start',
-  body: { region: 'cn' }, headers: { ...sameOrigin, origin: 'http://evil.example' },
+const cross = await call({
+  method: 'POST', url: postUrl('start'), body: { region: 'cn' },
+  headers: { ...sameOrigin, origin: 'http://evil.example' },
 })
 assert.equal(cross.status, 403)
 
-const started = await call(handler, {
-  method: 'POST', url: '/plugins/dsh-qwen-search/workbuddy-login?action=start',
-  body: { region: 'cn' }, headers: sameOrigin,
-})
-assert.equal(started.status, 200)
-assert.ok(started.data.loginId.startsWith('wb_'))
-assert.match(started.data.authUrl, /state=st123/)
+async function loginViaHandler() {
+  const started = await call({ method: 'POST', url: postUrl('start'), body: { region: 'cn' }, headers: sameOrigin })
+  assert.equal(started.status, 200)
+  assert.ok(started.data.loginId.startsWith('wb_'))
+  const pending = await call({
+    method: 'POST', url: postUrl('poll'), body: { loginId: started.data.loginId }, headers: sameOrigin,
+  })
+  assert.equal(pending.data.done, false)
+  readyStates.add(new URL(started.data.authUrl).searchParams.get('state'))
+  const finished = await call({
+    method: 'POST', url: postUrl('poll'), body: { loginId: started.data.loginId }, headers: sameOrigin,
+  })
+  assert.equal(finished.data.done, true)
+  return finished.data
+}
 
-const pending = await call(handler, {
-  method: 'POST', url: '/plugins/dsh-qwen-search/workbuddy-login?action=poll',
-  body: { loginId: started.data.loginId }, headers: sameOrigin,
-})
-assert.equal(pending.data.done, false)
+let finished = await loginViaHandler()
+assert.equal(finished.account.nickname, '测试账号')
+assert.equal(finished.status.accounts.length, 1)
+assert.equal(finished.status.activeKey, 'own:cn:uid-1')
+assert.ok(existsSync(workBuddyAuthFile(envB)))
 
-tokenReady = true
-const finished = await call(handler, {
-  method: 'POST', url: '/plugins/dsh-qwen-search/workbuddy-login?action=poll',
-  body: { loginId: started.data.loginId }, headers: sameOrigin,
-})
-assert.equal(finished.data.done, true)
-assert.equal(finished.data.account.nickname, '测试账号')
-assert.equal(workBuddyLoginStatus(env).source, 'plugin')
+finished = await loginViaHandler()
+assert.equal(finished.account.nickname, '测试账号2')
+assert.equal(finished.status.accounts.length, 2)
+assert.equal(finished.status.activeKey, 'own:cn:uid-2')
+assert.equal(finished.status.accounts.filter((a) => a.active).length, 1)
 
-const after = await call(handler)
-assert.equal(after.data.loggedIn, true)
-assert.equal(after.data.nickname, '测试账号')
+res = await call({ method: 'POST', url: postUrl('switch'), body: { key: 'own:cn:uid-1' }, headers: sameOrigin })
+assert.equal(res.data.ok, true)
+assert.equal(res.data.status.activeKey, 'own:cn:uid-1')
 
-const loggedOut = await call(handler, {
-  method: 'POST', url: '/plugins/dsh-qwen-search/workbuddy-login?action=logout',
-  body: '{}', headers: sameOrigin,
-})
-assert.equal(loggedOut.data.ok, true)
-assert.equal(loggedOut.data.status.loggedIn, false)
+res = await call({ method: 'POST', url: postUrl('remove'), body: { key: 'own:cn:uid-2' }, headers: sameOrigin })
+assert.equal(res.data.ok, true)
+assert.equal(res.data.status.accounts.length, 1)
+assert.equal(res.data.status.activeKey, 'own:cn:uid-1')
 
-console.log('workbuddy-login: settings login flow ok')
+res = await call({ method: 'POST', url: postUrl('logout'), body: '{}', headers: sameOrigin })
+assert.equal(res.data.ok, true)
+assert.equal(res.data.status.loggedIn, false)
+assert.equal(res.data.status.accounts.length, 0)
+
+res = await call({ method: 'POST', url: postUrl('toggle'), body: { enabled: false }, headers: sameOrigin })
+assert.equal(res.data.status.workbuddyEnabled, false)
+res = await call()
+assert.equal(res.data.workbuddyEnabled, false)
+res = await call({ method: 'POST', url: postUrl('toggle'), body: { enabled: true }, headers: sameOrigin })
+assert.equal(res.data.status.workbuddyEnabled, true)
+
+rmSync(root, { recursive: true, force: true })
+console.log('workbuddy-login: multi-account + toggle + settings login flow ok')

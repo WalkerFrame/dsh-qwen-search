@@ -1,7 +1,13 @@
 /**
- * Settings page UI for dsh-qwen-search: a "WorkBuddy 登录" section with a
- * graphical sign-in flow (same flow as workbuddy-login.mjs, served by the
- * Host route /plugins/dsh-qwen-search/workbuddy-login).
+ * Settings UI for dsh-qwen-search.
+ *
+ * The same WorkBuddy login/account panel is registered in two places:
+ *   - Settings → WorkBuddy 登录            (settings.section)
+ *   - Plugins → Qwen 联网搜索 → 设置 tab   (plugins.bundle.settings)
+ *
+ * It shows the WorkBuddy master switch, every saved account (plugin-owned and
+ * read-only dsh-connect-workbuddy vault accounts), and runs the browser login
+ * flow through the Host route /plugins/dsh-qwen-search/workbuddy-login.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-qwen-search',
@@ -10,6 +16,7 @@ window.__ModuleLoader__.load({
     const e = React.createElement
     const { useCallback, useEffect, useRef, useState } = React
 
+    const PACKAGE_NAME = 'dsh-qwen-search'
     const NAMESPACE = 'settings.dsh-qwen-search'
     const SECTION_ID = 'dsh-qwen-search-workbuddy-login'
     const ROUTE = '/plugins/dsh-qwen-search/workbuddy-login'
@@ -19,19 +26,29 @@ window.__ModuleLoader__.load({
       'nav.label': 'WorkBuddy 登录',
       'title': 'WorkBuddy 登录',
       'intro': '登录 WorkBuddy 后，联网搜索会优先使用 WorkBuddy（快、带摘要），不需要安装 dsh-connect-workbuddy 插件。',
+      'toggleTitle': '优先使用 WorkBuddy 搜索',
+      'toggleHint': '开启时联网搜索优先走 WorkBuddy；关闭后不使用 WorkBuddy，按当前模型路由回退到千问 / DeepSeek。登录凭据会保留。',
+      'toggleFailed': '切换开关失败：{message}',
       'checking': '正在检查登录状态…',
       'loggedIn': '已登录',
       'notLoggedIn': '未登录',
-      'sourcePlugin': '本插件登录',
-      'sourceVault': '使用 WorkBuddy 插件的登录态',
+      'sourcePlugin': '本插件',
+      'sourceWorkBuddyPlugin': 'WorkBuddy 插件',
       'regionCn': '国内版',
       'regionGlobal': '国际版',
       'expires': '有效期至 {time}',
-      'expired': '登录已过期，请重新登录',
+      'expired': '已过期，请重新登录或切换账号',
       'loginBtn': '登录 WorkBuddy',
-      'reloginBtn': '重新登录',
+      'addAccount': '添加账号',
       'logoutBtn': '退出登录',
-      'vaultNote': '当前用的是 WorkBuddy 插件保存的登录态；用本插件登录后会优先使用本插件的凭据。',
+      'accountsTitle': 'WorkBuddy 账号（{count}）',
+      'accountsEmpty': '还没有已保存的 WorkBuddy 账号，点下面的按钮登录。',
+      'activeBadge': '当前使用',
+      'useAccount': '使用',
+      'deleteAccount': '删除',
+      'unnamedAccount': '未命名账号',
+      'vaultNote': '标有「WorkBuddy 插件」的账号由 dsh-connect-workbuddy 保存，不能在本页删除或退出；请到 设置 → WorkBuddy 里退出登录。',
+      'vaultActiveHint': '当前账号来自 dsh-connect-workbuddy 插件；要退出它，请到 设置 → WorkBuddy 里退出登录。',
       'statusError': '获取登录状态失败：{message}',
       'starting': '正在获取登录链接…',
       'waitingTitle': '完成 WorkBuddy 登录',
@@ -44,30 +61,42 @@ window.__ModuleLoader__.load({
       'linkHint': '链接 10 分钟内有效，仅用于本次登录。',
       'cancel': '取消',
       'doneTitle': '登录成功',
-      'doneHint': '现在联网搜索会优先走 WorkBuddy。',
+      'doneHint': '这个账号已保存，并已设为当前使用；联网搜索会优先走 WorkBuddy。',
       'finish': '完成',
       'retry': '重试',
       'close': '关闭',
       'failure': '操作失败：{message}',
       'logoutFailed': '退出登录失败：{message}',
+      'switchFailed': '切换账号失败：{message}',
+      'removeFailed': '删除账号失败：{message}',
     }
     const en = {
       'nav.label': 'WorkBuddy sign-in',
       'title': 'WorkBuddy sign-in',
       'intro': 'After signing in, web search prefers WorkBuddy (fast, with snippets). The dsh-connect-workbuddy plugin is not required.',
+      'toggleTitle': 'Prefer WorkBuddy search',
+      'toggleHint': 'When on, web search uses WorkBuddy first. When off, WorkBuddy is not used and search falls back by model route to Qwen or DeepSeek. Saved accounts are kept.',
+      'toggleFailed': 'Could not change the switch: {message}',
       'checking': 'Checking sign-in status…',
       'loggedIn': 'Signed in',
       'notLoggedIn': 'Not signed in',
-      'sourcePlugin': 'signed in in this plugin',
-      'sourceVault': 'using the dsh-connect-workbuddy sign-in',
+      'sourcePlugin': 'This plugin',
+      'sourceWorkBuddyPlugin': 'WorkBuddy plugin',
       'regionCn': 'China',
       'regionGlobal': 'Global',
       'expires': 'Expires {time}',
-      'expired': 'Sign-in expired; sign in again',
+      'expired': 'Expired; sign in again or switch accounts',
       'loginBtn': 'Sign in to WorkBuddy',
-      'reloginBtn': 'Sign in again',
+      'addAccount': 'Add account',
       'logoutBtn': 'Sign out',
-      'vaultNote': 'Currently using the credential saved by dsh-connect-workbuddy. A sign-in here takes priority.',
+      'accountsTitle': 'WorkBuddy accounts ({count})',
+      'accountsEmpty': 'No WorkBuddy accounts saved yet. Use the button below to sign in.',
+      'activeBadge': 'In use',
+      'useAccount': 'Use',
+      'deleteAccount': 'Delete',
+      'unnamedAccount': 'Unnamed account',
+      'vaultNote': 'Accounts marked “WorkBuddy plugin” are saved by dsh-connect-workbuddy and cannot be removed or signed out here. Sign out in Settings → WorkBuddy instead.',
+      'vaultActiveHint': 'The active account comes from dsh-connect-workbuddy. To sign it out, open Settings → WorkBuddy.',
       'statusError': 'Could not read sign-in status: {message}',
       'starting': 'Requesting a sign-in link…',
       'waitingTitle': 'Finish WorkBuddy sign-in',
@@ -80,12 +109,14 @@ window.__ModuleLoader__.load({
       'linkHint': 'The link is valid for 10 minutes and only for this sign-in.',
       'cancel': 'Cancel',
       'doneTitle': 'Signed in',
-      'doneHint': 'Web search now prefers WorkBuddy.',
+      'doneHint': 'The account was saved and made active; web search now prefers WorkBuddy.',
       'finish': 'Done',
       'retry': 'Retry',
       'close': 'Close',
       'failure': 'Something went wrong: {message}',
       'logoutFailed': 'Sign-out failed: {message}',
+      'switchFailed': 'Could not switch account: {message}',
+      'removeFailed': 'Could not delete account: {message}',
     }
 
     const styles = {
@@ -99,6 +130,22 @@ window.__ModuleLoader__.load({
         border: '1px solid var(--dsw-alias-border-l2, #36373b)', borderRadius: '12px', padding: '14px 16px',
         background: 'var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.06))',
       },
+      toggleRow: {
+        display: 'flex', alignItems: 'center', gap: '14px', padding: '12px 14px', marginBottom: '14px',
+        border: '1px solid var(--dsw-alias-border-l2, #36373b)', borderRadius: '12px',
+        background: 'var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.06))',
+      },
+      toggleText: { flex: '1 1 auto', minWidth: 0 },
+      toggleTitle: { fontWeight: 600, fontSize: '14px' },
+      switchTrack: (enabled) => ({
+        position: 'relative', flex: '0 0 auto', width: '42px', height: '24px', borderRadius: '12px',
+        border: 'none', padding: 0, cursor: 'pointer', background: enabled ? 'var(--dsw-alias-brand-primary, #3b82f6)' : 'var(--dsw-alias-border-l1, #555b66)',
+        transition: 'background 0.15s', boxSizing: 'border-box',
+      }),
+      switchThumb: (enabled) => ({
+        position: 'absolute', top: '3px', left: enabled ? '21px' : '3px', width: '18px', height: '18px',
+        borderRadius: '50%', background: '#fff', transition: 'left 0.15s', boxShadow: '0 1px 2px rgba(0,0,0,0.3)', pointerEvents: 'none',
+      }),
       statusRow: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '14px' },
       dotOn: { width: '8px', height: '8px', borderRadius: '50%', background: 'var(--dsw-alias-label-success, #3fb950)', flex: '0 0 auto' },
       dotOff: { width: '8px', height: '8px', borderRadius: '50%', border: '1px solid var(--dsw-alias-label-tertiary, #8b93a1)', boxSizing: 'border-box', flex: '0 0 auto' },
@@ -106,6 +153,25 @@ window.__ModuleLoader__.load({
       warn: { margin: '4px 0 0', color: 'var(--dsw-alias-label-warning, #d29922)', fontSize: '13px' },
       error: { margin: '10px 0 0', color: 'var(--dsw-alias-label-error, #f85149)', fontSize: '13px', wordBreak: 'break-word' },
       actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginTop: '14px' },
+      accountsTitle: { margin: '0 0 2px', fontSize: '14px', fontWeight: 600 },
+      accountRow: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '10px 0',
+        borderTop: '1px solid var(--dsw-alias-border-l2, #36373b)',
+      },
+      accountInfo: { minWidth: 0, flex: '1 1 auto' },
+      accountNameLine: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' },
+      accountName: { fontWeight: 600, fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      badge: { display: 'inline-flex', alignItems: 'center', padding: '1px 7px', borderRadius: '999px', fontSize: '11px', lineHeight: '18px', fontWeight: 500, whiteSpace: 'nowrap' },
+      badgeActive: { background: 'var(--dsw-alias-brand-primary, #3b82f6)', color: '#fff' },
+      badgeOwn: { border: '1px solid var(--dsw-alias-border-l2, #36373b)', color: 'var(--dsw-alias-label-secondary, #8b93a1)' },
+      badgeVault: { border: '1px solid var(--dsw-alias-border-l2, #36373b)', color: 'var(--dsw-alias-label-warning, #d29922)' },
+      rowActions: { display: 'flex', alignItems: 'center', gap: '8px', flex: '0 0 auto' },
+      smallBtn: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: '30px', padding: '0 10px',
+        borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2, #36373b)', background: 'transparent',
+        color: 'var(--dsw-alias-label-primary, inherit)', fontSize: '12px', cursor: 'pointer',
+        boxSizing: 'border-box', fontFamily: 'inherit', lineHeight: 1.2,
+      },
       btnPrimary: {
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: '38px', padding: '0 16px',
         borderRadius: '9px', border: '1px solid transparent', background: 'var(--dsw-alias-brand-primary, #3b82f6)',
@@ -142,10 +208,6 @@ window.__ModuleLoader__.load({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '12px', lineHeight: 1.5,
         userSelect: 'all', WebkitUserSelect: 'all',
       },
-      linkBtn: {
-        border: 'none', background: 'transparent', padding: 0, margin: 0, cursor: 'pointer',
-        color: 'var(--dsw-alias-brand-primary, #4c8bf5)', fontSize: '13px', fontFamily: 'inherit',
-      },
     }
 
     async function requestJson(url, options) {
@@ -177,6 +239,16 @@ window.__ModuleLoader__.load({
       return n < 1e12 ? n * 1000 : n
     }
 
+    function statusFromResponse(data) {
+      return data && data.status && typeof data.status === 'object' ? data.status : data
+    }
+
+    function maskAccountId(value) {
+      const id = String(value || '')
+      if (id.length <= 10) return id
+      return '…' + id.slice(-6)
+    }
+
     function WorkBuddyLoginSection(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const [status, setStatus] = useState({ phase: 'loading' })
@@ -184,12 +256,13 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [copied, setCopied] = useState('')
       const [clock, setClock] = useState(Date.now())
+      const [busy, setBusy] = useState('')
       const copyTimer = useRef(0)
 
       const refreshStatus = useCallback(async () => {
         try {
           const data = await requestJson(ROUTE, { method: 'GET' })
-          setStatus({ phase: 'ready', data })
+          setStatus({ phase: 'ready', data: statusFromResponse(data) })
         } catch (error) {
           setStatus({ phase: 'error', error: errorMessage(error) })
         }
@@ -218,15 +291,7 @@ window.__ModuleLoader__.load({
               if (data.error) {
                 setModal((prev) => Object.assign({}, prev, { phase: 'error', error: String(data.error) }))
               } else {
-                const account = data.account || {}
-                setStatus({
-                  phase: 'ready',
-                  data: {
-                    loggedIn: true, source: 'plugin', region: account.region || 'cn',
-                    accountId: account.accountId || '', nickname: account.nickname || '',
-                    expiresAt: account.expiresAt || 0,
-                  },
-                })
+                setStatus({ phase: 'ready', data: statusFromResponse(data) })
                 setModal((prev) => Object.assign({}, prev, { phase: 'done', login: null }))
               }
               return
@@ -292,24 +357,54 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function logout() {
+      async function postAction(action, body, busyKey, failureKey) {
+        setNotice('')
+        if (busyKey) setBusy(busyKey)
         try {
-          const data = await requestJson(ROUTE + '?action=logout', { method: 'POST', body: '{}' })
-          setStatus({ phase: 'ready', data: data.status || { loggedIn: false, source: null } })
-          setNotice('')
-          closeModal()
+          const data = await requestJson(ROUTE + '?action=' + action, { method: 'POST', body: JSON.stringify(body || {}) })
+          setStatus({ phase: 'ready', data: statusFromResponse(data) })
+          return true
         } catch (error) {
-          setNotice(t('logoutFailed', { message: errorMessage(error) }))
+          setNotice(t(failureKey, { message: errorMessage(error) }))
+          return false
+        } finally {
+          if (busyKey) setBusy('')
         }
       }
 
+      async function toggleWorkBuddy() {
+        const st = status.phase === 'ready' ? status.data : null
+        if (!st || busy) return
+        const next = st.workbuddyEnabled === false
+        await postAction('toggle', { enabled: next }, 'toggle', 'toggleFailed')
+      }
+
+      async function switchAccount(key) {
+        if (busy) return
+        await postAction('switch', { key }, 'switch:' + key, 'switchFailed')
+      }
+
+      async function removeAccount(key) {
+        if (busy) return
+        await postAction('remove', { key }, 'remove:' + key, 'removeFailed')
+      }
+
+      async function logoutCurrent() {
+        if (busy) return
+        const ok = await postAction('logout', {}, 'logout', 'logoutFailed')
+        if (ok) closeModal()
+      }
+
       const st = status.phase === 'ready' ? status.data : null
-      const expMs = st && st.loggedIn ? expiresMs(st.expiresAt) : 0
-      const expired = expMs > 0 && expMs <= Date.now()
-      const regionLabel = st && st.region === 'global' ? t('regionGlobal') : t('regionCn')
-      const accountLine = st && st.loggedIn
-        ? [st.nickname, regionLabel, st.source === 'plugin' ? t('sourcePlugin') : t('sourceVault')].filter(Boolean).join(' · ')
-        : ''
+      const accounts = st && Array.isArray(st.accounts) ? st.accounts : []
+      const active = accounts.find((a) => a.active) || null
+      const isEnabled = !st || st.workbuddyEnabled !== false
+      const regionLabel = (region) => (region === 'global' ? t('regionGlobal') : t('regionCn'))
+      const hasVault = accounts.some((a) => a.source !== 'plugin')
+      const activeExpired = active ? (() => {
+        const ms = expiresMs(active.expiresAt)
+        return ms > 0 && ms <= Date.now()
+      })() : false
 
       const children = [
         e('h2', { key: 'title', style: styles.title }, t('title')),
@@ -320,34 +415,88 @@ window.__ModuleLoader__.load({
         children.push(e('p', { key: 'loading', style: styles.hint }, t('checking')))
       } else if (status.phase === 'error') {
         children.push(e('p', { key: 'status-error', style: styles.error }, t('statusError', { message: status.error })))
-      } else {
-        const lines = []
-        lines.push(e('div', { key: 'row', style: styles.statusRow },
-          e('span', { style: st.loggedIn && !expired ? styles.dotOn : styles.dotOff }),
-          e('span', null, st.loggedIn ? t('loggedIn') : t('notLoggedIn')),
+        children.push(e('div', { key: 'retry-row', style: styles.actions },
+          e('button', { type: 'button', style: styles.btn, onClick: refreshStatus }, t('retry')),
         ))
-        if (st.loggedIn) {
-          lines.push(e('p', { key: 'account', style: styles.hint }, accountLine))
-          if (expired) {
-            lines.push(e('p', { key: 'expired', style: styles.warn }, t('expired')))
-          } else if (expMs > 0) {
-            let timeText = ''
-            try { timeText = new Date(expMs).toLocaleString() } catch { timeText = new Date(expMs).toISOString() }
-            lines.push(e('p', { key: 'expires', style: styles.hint }, t('expires', { time: timeText })))
-          }
-          if (st.source === 'vault') {
-            lines.push(e('p', { key: 'vault-note', style: styles.hint }, t('vaultNote')))
-          }
+      } else {
+        // Master switch: prefer WorkBuddy search or not.
+        children.push(e('div', { key: 'toggle', style: styles.toggleRow },
+          e('div', { style: styles.toggleText },
+            e('div', { style: styles.toggleTitle }, t('toggleTitle')),
+            e('p', { style: styles.hint }, t('toggleHint')),
+          ),
+          e('button', {
+            type: 'button', role: 'switch', 'aria-checked': isEnabled, 'aria-label': t('toggleTitle'),
+            disabled: busy === 'toggle', onClick: toggleWorkBuddy,
+            style: Object.assign({}, styles.switchTrack(isEnabled), busy === 'toggle' ? { opacity: 0.6 } : null),
+          }, e('span', { style: styles.switchThumb(isEnabled) })),
+        ))
+
+        // Account list panel.
+        const lines = []
+        if (accounts.length === 0) {
+          lines.push(e('div', { key: 'none-row', style: styles.statusRow },
+            e('span', { style: styles.dotOff }),
+            e('span', null, t('notLoggedIn')),
+          ))
+          lines.push(e('p', { key: 'none-hint', style: styles.hint }, t('accountsEmpty')))
+        } else {
+          lines.push(e('div', { key: 'accounts-title', style: styles.accountsTitle }, t('accountsTitle', { count: accounts.length })))
+          accounts.forEach((account, index) => {
+            const expMs = expiresMs(account.expiresAt)
+            const expired = expMs > 0 && expMs <= Date.now()
+            const meta = [regionLabel(account.region), maskAccountId(account.accountId)].filter(Boolean).join(' · ')
+            let expiryText = ''
+            if (expired) expiryText = t('expired')
+            else if (expMs > 0) {
+              let timeText = ''
+              try { timeText = new Date(expMs).toLocaleString() } catch { timeText = new Date(expMs).toISOString() }
+              expiryText = t('expires', { time: timeText })
+            }
+            const rowActions = []
+            if (!account.active) {
+              rowActions.push(e('button', {
+                key: 'use', type: 'button', style: styles.smallBtn, disabled: !!busy,
+                onClick: () => switchAccount(account.key),
+              }, busy === 'switch:' + account.key ? '…' : t('useAccount')))
+            }
+            if (account.source === 'plugin' && !account.active) {
+              rowActions.push(e('button', {
+                key: 'delete', type: 'button', style: styles.smallBtn, disabled: !!busy,
+                onClick: () => removeAccount(account.key),
+              }, busy === 'remove:' + account.key ? '…' : t('deleteAccount')))
+            }
+            lines.push(e('div', { key: account.key || index, style: Object.assign({}, styles.accountRow, index === 0 ? { borderTop: 'none' } : null) },
+              e('div', { style: styles.accountInfo },
+                e('div', { style: styles.accountNameLine },
+                  e('span', { style: styles.accountName }, account.nickname || account.accountId || t('unnamedAccount')),
+                  account.active ? e('span', { style: Object.assign({}, styles.badge, styles.badgeActive) }, t('activeBadge')) : null,
+                  e('span', {
+                    style: Object.assign({}, styles.badge, account.source === 'plugin' ? styles.badgeOwn : styles.badgeVault),
+                  }, account.source === 'plugin' ? t('sourcePlugin') : t('sourceWorkBuddyPlugin')),
+                ),
+                e('p', { style: styles.hint }, meta),
+                expiryText ? e('p', { style: expired ? styles.warn : styles.hint }, expiryText) : null,
+              ),
+              rowActions.length > 0 ? e('div', { style: styles.rowActions }, rowActions) : null,
+            ))
+          })
+          if (hasVault) lines.push(e('p', { key: 'vault-note', style: styles.hint }, t('vaultNote')))
+          if (active && active.source !== 'plugin') lines.push(e('p', { key: 'vault-active', style: styles.warn }, t('vaultActiveHint')))
         }
         children.push(e('div', { key: 'panel', style: styles.panel }, lines))
+
+        // Global actions: add account / sign out the active owned account.
         const actions = []
-        if (!st.loggedIn || expired) {
-          actions.push(e('button', { key: 'login', type: 'button', style: styles.btnPrimary, onClick: beginLogin }, t('loginBtn')))
-        } else {
-          actions.push(e('button', { key: 'relogin', type: 'button', style: styles.btn, onClick: beginLogin }, t('reloginBtn')))
-          if (st.source === 'plugin') {
-            actions.push(e('button', { key: 'logout', type: 'button', style: styles.btn, onClick: logout }, t('logoutBtn')))
-          }
+        actions.push(e('button', {
+          key: 'login', type: 'button', style: accounts.length === 0 ? styles.btnPrimary : styles.btn,
+          onClick: beginLogin,
+        }, accounts.length === 0 ? t('loginBtn') : t('addAccount')))
+        if (active && active.source === 'plugin') {
+          actions.push(e('button', {
+            key: 'logout', type: 'button', style: styles.btn, disabled: busy === 'logout',
+            onClick: logoutCurrent,
+          }, busy === 'logout' ? '…' : t('logoutBtn')))
         }
         children.push(e('div', { key: 'actions', style: styles.actions }, actions))
         if (notice) children.push(e('p', { key: 'notice', style: styles.error }, notice))
@@ -431,6 +580,8 @@ window.__ModuleLoader__.load({
       try {
         ctx.effect(() => ctx.locale.register(NAMESPACE, { zh, en }), 'dsh-qwen-search: settings copy')
         const t = ctx.locale.bind(NAMESPACE)
+
+        // Settings sidebar entry.
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: SECTION_ID,
@@ -448,6 +599,19 @@ window.__ModuleLoader__.load({
         } catch {
           // Icon is optional.
         }
+
+        // The plugin's own Settings tab on its Plugins page (bundle page).
+        const BundleSettingsEntry = (props) => {
+          const subject = props && props.subject
+          if (!subject || subject.kind !== 'bundle' || !subject.pkg || subject.pkg.name !== PACKAGE_NAME) return null
+          return e(WorkBuddyLoginSection, { t })
+        }
+        ctx.slots.inject('plugins.bundle.settings', () => ctx.slots.register({
+          name: 'plugins.bundle.settings',
+          id: SECTION_ID,
+          order: 36,
+          locale: NAMESPACE,
+        }, BundleSettingsEntry))
       } catch (error) {
         console.error('[dsh-qwen-search] settings section failed to register:', error)
       }

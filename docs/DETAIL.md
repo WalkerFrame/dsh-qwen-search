@@ -23,14 +23,23 @@ Token Plan's `web_extractor`.
 
 ## Sign in to WorkBuddy (no `dsh-connect-workbuddy` needed)
 
-Open DSH **Settings → WorkBuddy 登录**, click **登录 WorkBuddy**, then
-**打开 WorkBuddy 登录页** and finish the sign-in in the browser (QR code or account).
-The dialog polls automatically and shows **已登录** when done. The same page works on
-DSH mobile; it also offers sign-in again and sign-out (removes only this plugin's own
-credential). The credential is saved to
-`$DSH_HOME/dsh-qwen-search/workbuddy-auth.json` (mode 0600). The plugin also reads
-`dsh-connect-workbuddy`'s vault at
-`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`.
+The same **WorkBuddy 登录** panel appears in **Settings → WorkBuddy 登录** and in the
+plugin's own **Plugins → Qwen 联网搜索 → 设置** tab (mobile and desktop alike). It
+offers:
+
+- **优先使用 WorkBuddy 搜索** master switch: when off, WorkBuddy is not used and
+  search falls back by model route; saved accounts are kept.
+- **登录 WorkBuddy / 添加账号**: opens the browser authorization URL and polls until
+  the sign-in completes; the account is saved and made active.
+- Account list with active marker and source; **使用** switches the active account;
+  **删除** removes a non-active plugin-owned account; **退出登录** signs out the
+  active plugin-owned account (another saved account becomes active if one exists).
+- Accounts saved by `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault` are listed
+  read-only, marked **WorkBuddy 插件**; sign them out in **Settings → WorkBuddy**.
+
+Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
+(mode 0600); `workbuddy-auth.json` is kept as a mirror of the active account. The
+master switch lives in `$DSH_HOME/dsh-qwen-search/settings.json`.
 
 On a headless host, run `node node_modules/dsh-qwen-search/workbuddy-login.mjs`
 (options: `--region cn|global`, `--no-open`, `--start-only`).

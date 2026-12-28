@@ -14,13 +14,22 @@
 
 ## 登录 WorkBuddy（不需要安装 dsh-connect-workbuddy）
 
-**在 DSH 设置里登录（手机、桌面都能用）：** 打开 **设置 → WorkBuddy 登录**，点击 **登录 WorkBuddy**，
-在弹窗里点 **打开 WorkBuddy 登录页**，在浏览器中完成登录（扫码或账号登录）。
-页面会自动轮询，登录成功后显示「已登录」，之后联网搜索优先走 WorkBuddy。同一页还能重新登录、退出登录（只清除本插件自己的凭据）。
+登录面板在**两个地方**都能打开（手机、桌面相同），内容是同一套：
 
-登录态保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json`（权限 0600）。
-本插件也会读取 `dsh-connect-workbuddy` 的凭据库 `$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`。
-登录过期后在同一页重新登录即可。
+- **设置 → WorkBuddy 登录**
+- **插件 → Qwen 联网搜索 → 设置**（标签页）
+
+面板功能：
+
+- **优先使用 WorkBuddy 搜索**开关：开启时搜索优先走 WorkBuddy；关闭后不使用 WorkBuddy，按当前模型路由回退到千问 / DeepSeek，已保存的登录凭据保留。
+- **登录 WorkBuddy / 添加账号**：点按钮后弹窗显示授权链接；点 **打开 WorkBuddy 登录页** 在浏览器完成登录（扫码或账号登录），页面自动轮询并保存账号、设为当前使用。
+- **账号列表**：可添加多个账号，显示昵称、地区、账号尾号、有效期、**当前使用**标记和来源。
+- **使用**：切换当前使用哪个账号（本插件账号和 WorkBuddy 插件账号都可切换）。
+- **退出登录**：退出当前选中的本插件账号；如果还有别的账号，会自动切到下一个；没有就变未登录。
+- **删除**：对非当前使用的本插件账号可直接删除，不动当前账号。
+- 标有 **WorkBuddy 插件** 的账号来自 `dsh-connect-workbuddy`（`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`），只能查看或切换使用，不能在本页删除/退出；页面会提示到 **设置 → WorkBuddy** 里退出登录。
+
+本插件登录的账号保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`（权限 0600）；`workbuddy-auth.json` 保留为当前账号的镜像，兼容旧版本。开关状态保存在同目录的 `settings.json`。
 
 没有图形界面的宿主（或喜欢用终端）也可以运行：
 
@@ -41,6 +50,7 @@ dsh plugin --profile <你的profile> add dsh-qwen-search
 ## 配置
 
 - 默认 bundle patch 把 `web.searchProvider` 设为 `dsh-qwen-websearch-auto`、`fetchProvider` 设为 `qwen-web-extractor`。
+- `web_search` 是否优先走 WorkBuddy 由 **设置 → WorkBuddy 登录** 里的开关控制（默认开启）；关闭后路由器按模型路由回退到千问 / DeepSeek。
 - WorkBuddy 插件若开启联网搜索会接管 `web.searchProvider`；把 `web.searchProvider` 再切回 `dsh-qwen-websearch-auto` 即用本插件的路由（WorkBuddy 仍然优先）。
 - 千问 key：`QWEN_TOKEN_PLAN_CN_API_KEY`（或 `QWEN_TOKEN_PLAN_API_KEY` 等）。
 - 可选配置：`maxFetchChars`（默认 30000）、`enrichTitles`（默认 true）、`fallbackProvider`（默认 `deepseek-search-api`）。

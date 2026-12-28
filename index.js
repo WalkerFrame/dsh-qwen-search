@@ -14,16 +14,17 @@
  * now answers server-side scrapes with a bot-challenge page.
  */
 
-import { readFileSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   startWorkBuddyLogin,
   pollWorkBuddyLoginOnce,
   saveWorkBuddyCredential,
-  readWorkBuddyLoginRecord,
-  clearWorkBuddyLoginRecord,
+  listWorkBuddyAccounts,
+  selectWorkBuddyAccount,
+  removeWorkBuddyAccount,
+  logoutWorkBuddyAccount,
+  workBuddySearchEnabled,
+  setWorkBuddySearchEnabled,
   WORKBUDDY_LOGIN_TIMEOUT_MS,
 } from './workbuddy-login-core.js'
 
@@ -519,48 +520,21 @@ function lookupSearchProvider(ctx, id) {
 }
 
 /**
- * Read WorkBuddy access tokens from the dsh-connect-workbuddy vault
- * (`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`). Only the access
- * token is read; nothing is written back.
+ * Read WorkBuddy access tokens in the order the router should try them: the
+ * active account first, then the rest of this plugin's accounts, then accounts
+ * saved by dsh-connect-workbuddy (`workbuddy-vault`, read-only).
  */
 export function readWorkBuddyTokens(env = process.env) {
-  const home = env.DSH_HOME || join(homedir(), '.dsh')
-  const root = env.DSH_WORKBUDDY_VAULT_DIR || join(home, 'workbuddy-vault')
-  const tokens = []
-  // The plugin's own WorkBuddy login (written by workbuddy-login.mjs).
-  try {
-    const own = JSON.parse(readFileSync(join(home, 'dsh-qwen-search', 'workbuddy-auth.json'), 'utf8'))
-    if (typeof own?.accessToken === 'string' && own.accessToken.length > 20) {
-      tokens.push({
-        region: typeof own.region === 'string' ? own.region : 'cn',
-        accessToken: own.accessToken,
-        accountId: typeof own.accountId === 'string' ? own.accountId : 'workbuddy-login',
-      })
-    }
-  } catch {
-    // No plugin-owned login yet.
-  }
-  for (const region of ['cn', 'global']) {
-    let files = []
-    try { files = readdirSync(join(root, region)) } catch { continue }
-    for (const file of files) {
-      if (!file.endsWith('.json')) continue
-      try {
-        const record = JSON.parse(readFileSync(join(root, region, file), 'utf8'))
-        const token = record?.auth?.accessToken
-        if (typeof token === 'string' && token.length > 20) {
-          tokens.push({
-            region,
-            accessToken: token,
-            accountId: typeof record.accountId === 'string' ? record.accountId : file.replace(/\.json$/, ''),
-          })
-        }
-      } catch {
-        // Unreadable vault entry: try the next one.
-      }
-    }
-  }
-  return tokens
+  return listWorkBuddyAccounts(env)
+    .slice()
+    .sort((a, b) => Number(b.active) - Number(a.active))
+    .map((account) => ({
+      region: account.region,
+      accessToken: account.credential.accessToken,
+      accountId: account.accountId,
+      key: account.key,
+      source: account.source,
+    }))
 }
 
 /**
@@ -650,8 +624,8 @@ export function createRouterProvider(ctx, qwenProvider) {
     id: ROUTER_PROVIDER_ID,
     title: '联网搜索（WorkBuddy 优先）',
     description: {
-      zh: '优先使用 WorkBuddy 搜索（已注册且可用时，不随模型变化）；WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
-      en: 'Prefers WorkBuddy search whenever its provider is registered and available (independent of the model); otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
+      zh: '默认优先使用 WorkBuddy 搜索（已注册且可用时，不随模型变化）；可在设置 → WorkBuddy 登录里关闭。WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
+      en: 'Prefers WorkBuddy search whenever its provider is registered and available (independent of the model); turn it off in Settings → WorkBuddy sign-in. Otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
     },
     available() {
       return qwenProvider.available()
@@ -660,16 +634,18 @@ export function createRouterProvider(ctx, qwenProvider) {
       const isUsable = (provider) => provider !== undefined
         && provider !== router
         && (typeof provider.available !== 'function' || provider.available())
-      // Highest priority: WorkBuddy search, independent of the model route.
-      const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
-      if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
-      // WorkBuddy plugin not installed on this host: use its vault credential directly.
-      try {
-        return await queryWorkBuddyNative(request, signal)
-      } catch (error) {
+      // Highest priority when enabled: WorkBuddy search, independent of the model route.
+      if (workBuddySearchEnabled()) {
+        const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
+        if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
+        // WorkBuddy plugin not installed on this host: use the saved credential directly.
         try {
-          ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
-        } catch {}
+          return await queryWorkBuddyNative(request, signal)
+        } catch (error) {
+          try {
+            ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+          } catch {}
+        }
       }
       const wanted = routeSearchProviderId(request?.llmProvider)
       const provider = wanted === ROUTER_PROVIDER_ID
@@ -686,31 +662,34 @@ export function createRouterProvider(ctx, qwenProvider) {
   return router
 }
 
-/** Current WorkBuddy login state as seen by the router (plugin login first, then vault). */
+/**
+ * Current WorkBuddy account state as seen by the router: every plugin-owned
+ * account plus the read-only dsh-connect-workbuddy vault, the active account,
+ * and the WorkBuddy master switch.
+ */
 export function workBuddyLoginStatus(env = process.env) {
-  const own = readWorkBuddyLoginRecord(env)
-  if (own && typeof own.accessToken === 'string' && own.accessToken.length > 20) {
-    return {
-      loggedIn: true,
-      source: 'plugin',
-      region: typeof own.region === 'string' ? own.region : 'cn',
-      accountId: typeof own.accountId === 'string' ? own.accountId : '',
-      nickname: typeof own.nickname === 'string' ? own.nickname : '',
-      expiresAt: Number(own.expiresAt) || 0,
-    }
+  const accounts = listWorkBuddyAccounts(env)
+  const active = accounts.find((a) => a.active)
+  return {
+    loggedIn: accounts.length > 0,
+    workbuddyEnabled: workBuddySearchEnabled(env),
+    activeKey: active ? active.key : null,
+    source: active ? active.source : null,
+    region: active?.region ?? 'cn',
+    accountId: active?.accountId ?? '',
+    nickname: active?.nickname ?? '',
+    expiresAt: active?.expiresAt ?? 0,
+    accounts: accounts.map((a) => ({
+      key: a.key,
+      source: a.source,
+      region: a.region,
+      accountId: a.accountId,
+      nickname: a.nickname,
+      expiresAt: a.expiresAt,
+      active: a.active,
+      canLogout: a.source === 'plugin',
+    })),
   }
-  const tokens = readWorkBuddyTokens(env)
-  if (tokens.length > 0) {
-    return {
-      loggedIn: true,
-      source: 'vault',
-      region: tokens[0].region,
-      accountId: tokens[0].accountId || '',
-      nickname: '',
-      expiresAt: 0,
-    }
-  }
-  return { loggedIn: false, source: null }
 }
 
 function sendJson(res, status, body) {
@@ -814,6 +793,7 @@ export function createWorkBuddyLoginHandler(env = process.env) {
         sessions.delete(loginId)
         const credential = result.credential
         saveWorkBuddyCredential(credential, env)
+        const status = workBuddyLoginStatus(env)
         return sendJson(res, 200, {
           done: true,
           account: {
@@ -822,10 +802,31 @@ export function createWorkBuddyLoginHandler(env = process.env) {
             region: credential.region,
             expiresAt: credential.expiresAt,
           },
+          status,
         })
       }
       if (action === 'logout') {
-        clearWorkBuddyLoginRecord(env)
+        const removed = logoutWorkBuddyAccount(env)
+        return sendJson(res, 200, {
+          ok: true,
+          removed: removed.key,
+          status: workBuddyLoginStatus(env),
+        })
+      }
+      if (action === 'switch') {
+        selectWorkBuddyAccount(body.key, env)
+        return sendJson(res, 200, { ok: true, status: workBuddyLoginStatus(env) })
+      }
+      if (action === 'remove') {
+        const removed = removeWorkBuddyAccount(body.key, env)
+        return sendJson(res, 200, {
+          ok: true,
+          removed: removed.key,
+          status: workBuddyLoginStatus(env),
+        })
+      }
+      if (action === 'toggle') {
+        setWorkBuddySearchEnabled(body.enabled !== false, env)
         return sendJson(res, 200, { ok: true, status: workBuddyLoginStatus(env) })
       }
       return sendJson(res, 400, { error: 'unknown action' })

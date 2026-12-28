@@ -1,16 +1,18 @@
 /**
- * Shared WorkBuddy sign-in flow for dsh-qwen-search.
+ * Shared WorkBuddy sign-in and account state for dsh-qwen-search.
  *
- * Used by both `workbuddy-login.mjs` (terminal) and the plugin's settings UI:
+ * Used by `workbuddy-login.mjs` (terminal), the settings UI, and the search
+ * router. Sign-in flow:
  *   1. POST {base}/v2/plugin/auth/state?platform=workbuddy -> state + authUrl
  *   2. the user finishes the login in their browser
  *   3. GET  {base}/v2/plugin/auth/token?state=...         -> credentials
- *   4. best-effort profile lookup, then save the credential file
+ *   4. best-effort profile lookup, then save into the account list
  *
- * The credential is stored at `$DSH_HOME/dsh-qwen-search/workbuddy-auth.json`
- * with mode 0600. It never leaves this machine.
+ * Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
+ * (mode 0600); `workbuddy-auth.json` stays as a mirror of the active owned account
+ * for older builds. WorkBuddy-plugin vault accounts are listed read-only.
  */
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -21,6 +23,14 @@ export const WORKBUDDY_LOGIN_TIMEOUT_MS = 10 * 60 * 1000
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+function dshHome(env = process.env) {
+  return env.DSH_HOME || join(homedir(), '.dsh')
+}
+
+function pluginDataDir(env = process.env) {
+  return join(dshHome(env), 'dsh-qwen-search')
+}
+
 export function workBuddyBaseFor(region, base = '') {
   const explicit = String(base || '').trim()
   if (explicit) return explicit.replace(/\/+$/, '')
@@ -28,8 +38,15 @@ export function workBuddyBaseFor(region, base = '') {
 }
 
 export function workBuddyAuthFile(env = process.env) {
-  const home = env.DSH_HOME || join(homedir(), '.dsh')
-  return join(home, 'dsh-qwen-search', 'workbuddy-auth.json')
+  return join(pluginDataDir(env), 'workbuddy-auth.json')
+}
+
+export function workBuddyAccountsFile(env = process.env) {
+  return join(pluginDataDir(env), 'workbuddy-accounts.json')
+}
+
+export function workBuddySettingsFile(env = process.env) {
+  return join(pluginDataDir(env), 'settings.json')
 }
 
 function envelopeData(document) {
@@ -164,26 +181,48 @@ export async function waitForWorkBuddyLogin(session, { intervalMs = 2000, timeou
   }
 }
 
-/** Save the credential file (mode 0600) and return its path. */
-export function saveWorkBuddyCredential(credential, env = process.env) {
-  const file = workBuddyAuthFile(env)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify(credential, null, 2), { mode: 0o600 })
-  return file
+function normalizeRecord(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  if (typeof raw.accessToken !== 'string' || raw.accessToken.length <= 20) return undefined
+  const region = raw.region === 'global' ? 'global' : 'cn'
+  const accountId = typeof raw.accountId === 'string' && raw.accountId.trim()
+    ? raw.accountId.trim()
+    : 'workbuddy-login'
+  return {
+    version: 1,
+    region,
+    base: typeof raw.base === 'string' && raw.base ? raw.base : workBuddyBaseFor(region),
+    accountId,
+    nickname: typeof raw.nickname === 'string' ? raw.nickname : '',
+    uin: typeof raw.uin === 'string' ? raw.uin : '',
+    accessToken: raw.accessToken,
+    refreshToken: typeof raw.refreshToken === 'string' ? raw.refreshToken : '',
+    expiresAt: Number(raw.expiresAt) || 0,
+    savedAt: Number(raw.savedAt) || Date.now(),
+  }
 }
 
-/** Read the plugin-owned login record, or undefined when absent/unreadable. */
+/** Stable key for one plugin-owned account. */
+export function ownAccountKey(record) {
+  const region = record?.region === 'global' ? 'global' : 'cn'
+  const accountId = typeof record?.accountId === 'string' && record.accountId.trim()
+    ? record.accountId.trim()
+    : 'workbuddy-login'
+  return `own:${region}:${accountId}`
+}
+
+/** Read the legacy single-account file, or undefined when absent/unreadable. */
 export function readWorkBuddyLoginRecord(env = process.env) {
   try {
     const parsed = JSON.parse(readFileSync(workBuddyAuthFile(env), 'utf8'))
     if (parsed && typeof parsed === 'object') return parsed
   } catch {
-    // no plugin-owned login
+    // no legacy plugin-owned login
   }
   return undefined
 }
 
-/** Remove the plugin-owned login record. Never touches another plugin's vault. */
+/** Remove the legacy mirror file only. The account list is not touched. */
 export function clearWorkBuddyLoginRecord(env = process.env) {
   try {
     unlinkSync(workBuddyAuthFile(env))
@@ -191,4 +230,210 @@ export function clearWorkBuddyLoginRecord(env = process.env) {
   } catch {
     return false
   }
+}
+
+/** Load plugin-owned accounts, migrating the legacy single-account file on read. */
+export function loadOwnAccounts(env = process.env) {
+  let store
+  try {
+    const parsed = JSON.parse(readFileSync(workBuddyAccountsFile(env), 'utf8'))
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.accounts)) store = parsed
+  } catch {
+    // no multi-account store yet
+  }
+  const accounts = []
+  if (store) {
+    const seen = new Set()
+    for (const raw of store.accounts) {
+      const record = normalizeRecord(raw)
+      if (!record) continue
+      const key = ownAccountKey(record)
+      if (seen.has(key)) continue
+      seen.add(key)
+      accounts.push(record)
+    }
+  } else {
+    const record = normalizeRecord(readWorkBuddyLoginRecord(env))
+    if (record) accounts.push(record)
+  }
+  return {
+    accounts,
+    activeKey: store && typeof store.activeKey === 'string' ? store.activeKey : null,
+  }
+}
+
+function writeOwnAccountStore(store, env = process.env) {
+  const dir = pluginDataDir(env)
+  mkdirSync(dir, { recursive: true })
+  const accounts = store.accounts
+  const payload = { version: 1, activeKey: store.activeKey ?? null, accounts }
+  writeFileSync(workBuddyAccountsFile(env), JSON.stringify(payload, null, 2), { mode: 0o600 })
+  const activeOwn = accounts.find((a) => ownAccountKey(a) === store.activeKey) || accounts[0]
+  if (activeOwn) {
+    writeFileSync(workBuddyAuthFile(env), JSON.stringify(activeOwn, null, 2), { mode: 0o600 })
+  } else {
+    try { unlinkSync(workBuddyAuthFile(env)) } catch {}
+  }
+}
+
+/** Read accounts saved by dsh-connect-workbuddy (`workbuddy-vault`), read-only. */
+export function readWorkBuddyVaultAccounts(env = process.env) {
+  const home = env.DSH_HOME || join(homedir(), '.dsh')
+  const root = env.DSH_WORKBUDDY_VAULT_DIR || join(home, 'workbuddy-vault')
+  const out = []
+  for (const region of ['cn', 'global']) {
+    let files = []
+    try { files = readdirSync(join(root, region)) } catch { continue }
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const record = JSON.parse(readFileSync(join(root, region, file), 'utf8'))
+        const token = record?.auth?.accessToken
+        if (typeof token !== 'string' || token.length <= 20) continue
+        const accountId = typeof record.accountId === 'string' && record.accountId
+          ? record.accountId
+          : file.replace(/\.json$/, '')
+        const expiresAt = Number(record?.auth?.expiresAt)
+        out.push({
+          key: `vault:${region}:${accountId}`,
+          source: 'workbuddy-plugin',
+          region,
+          accountId,
+          nickname: typeof record?.account?.nickname === 'string' ? record.account.nickname : '',
+          expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
+          credential: { region, accessToken: token, accountId },
+        })
+      } catch {
+        // Unreadable vault entry: try the next one.
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * All usable accounts: plugin-owned first, then the WorkBuddy-plugin vault.
+ * Exactly one entry has `active: true` (the stored choice, or the first owned
+ * account, else the first vault account).
+ */
+export function listWorkBuddyAccounts(env = process.env) {
+  const store = loadOwnAccounts(env)
+  const ownEntries = store.accounts.map((record) => ({
+    key: ownAccountKey(record),
+    source: 'plugin',
+    region: record.region,
+    accountId: record.accountId,
+    nickname: record.nickname,
+    expiresAt: record.expiresAt,
+    credential: record,
+  }))
+  const vaultEntries = readWorkBuddyVaultAccounts(env)
+  const accounts = [...ownEntries, ...vaultEntries]
+  const stored = store.activeKey
+  const activeKey = accounts.some((a) => a.key === stored)
+    ? stored
+    : (ownEntries[0]?.key ?? vaultEntries[0]?.key ?? null)
+  return accounts.map((a) => ({ ...a, active: a.key === activeKey }))
+}
+
+/** Insert or update one plugin-owned account and make it the active account. */
+export function saveWorkBuddyAccount(credential, env = process.env) {
+  const record = normalizeRecord(credential)
+  if (!record) throw new Error('invalid WorkBuddy credential')
+  const store = loadOwnAccounts(env)
+  const key = ownAccountKey(record)
+  const index = store.accounts.findIndex((a) => ownAccountKey(a) === key)
+  if (index >= 0) store.accounts[index] = record
+  else store.accounts.push(record)
+  writeOwnAccountStore({ activeKey: key, accounts: store.accounts }, env)
+  return key
+}
+
+/** Save an account and return the legacy mirror path (kept for CLI/log compatibility). */
+export function saveWorkBuddyCredential(credential, env = process.env) {
+  saveWorkBuddyAccount(credential, env)
+  return workBuddyAuthFile(env)
+}
+
+/** Make the given account key (plugin-owned or WorkBuddy-plugin vault) the active one. */
+export function selectWorkBuddyAccount(key, env = process.env) {
+  const wanted = String(key || '')
+  const accounts = listWorkBuddyAccounts(env)
+  if (!accounts.some((a) => a.key === wanted)) {
+    const error = new Error('account not found')
+    error.statusCode = 404
+    throw error
+  }
+  const store = loadOwnAccounts(env)
+  writeOwnAccountStore({ activeKey: wanted, accounts: store.accounts }, env)
+  return wanted
+}
+
+/** Remove one plugin-owned account; the vault is never modified. */
+export function removeWorkBuddyAccount(key, env = process.env) {
+  const wanted = String(key || '')
+  const accounts = listWorkBuddyAccounts(env)
+  const target = accounts.find((a) => a.key === wanted)
+  if (!target) {
+    const error = new Error('account not found')
+    error.statusCode = 404
+    throw error
+  }
+  if (target.source !== 'plugin') {
+    const error = new Error('这个账号来自 dsh-connect-workbuddy 插件，请到 设置 → WorkBuddy 里退出登录。')
+    error.code = 'WORKBUDDY_ACCOUNT_READONLY'
+    error.statusCode = 409
+    throw error
+  }
+  const store = loadOwnAccounts(env)
+  const index = store.accounts.findIndex((a) => ownAccountKey(a) === wanted)
+  if (index < 0) {
+    const error = new Error('account not found')
+    error.statusCode = 404
+    throw error
+  }
+  const previousActive = accounts.find((a) => a.active)?.key ?? null
+  store.accounts.splice(index, 1)
+  let activeKey = store.activeKey
+  if (previousActive === wanted) {
+    const nextOwn = store.accounts[Math.min(index, store.accounts.length - 1)] ?? store.accounts[0]
+    activeKey = nextOwn ? ownAccountKey(nextOwn) : (readWorkBuddyVaultAccounts(env)[0]?.key ?? null)
+  }
+  writeOwnAccountStore({ activeKey, accounts: store.accounts }, env)
+  return target
+}
+
+/** Sign out the active account: only a plugin-owned account can be removed here. */
+export function logoutWorkBuddyAccount(env = process.env) {
+  const accounts = listWorkBuddyAccounts(env)
+  const active = accounts.find((a) => a.active)
+  if (!active) {
+    const error = new Error('当前没有登录 WorkBuddy 账号')
+    error.statusCode = 404
+    throw error
+  }
+  return removeWorkBuddyAccount(active.key, env)
+}
+
+/** Master switch: whether the router may use WorkBuddy at all. Defaults to on. */
+export function readWorkBuddySettings(env = process.env) {
+  try {
+    const parsed = JSON.parse(readFileSync(workBuddySettingsFile(env), 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+  } catch {
+    // defaults
+  }
+  return {}
+}
+
+export function workBuddySearchEnabled(env = process.env) {
+  return readWorkBuddySettings(env).workbuddyEnabled !== false
+}
+
+export function setWorkBuddySearchEnabled(enabled, env = process.env) {
+  const settings = readWorkBuddySettings(env)
+  settings.workbuddyEnabled = enabled !== false
+  mkdirSync(pluginDataDir(env), { recursive: true })
+  writeFileSync(workBuddySettingsFile(env), JSON.stringify(settings, null, 2), { mode: 0o600 })
+  return settings.workbuddyEnabled
 }
