@@ -5,6 +5,7 @@ import { createRouterProvider, routeSearchProviderId, PROVIDER_ID, ROUTER_PROVID
 
 // No WorkBuddy vault for this unit test: the native bridge must stay inactive here.
 process.env.DSH_WORKBUDDY_VAULT_DIR = join(tmpdir(), `dsh-qwen-search-no-vault-${process.pid}`)
+process.env.DSH_HOME = join(tmpdir(), `dsh-qwen-search-no-home-${process.pid}`)
 
 // Route id → fallback provider id (used only when WorkBuddy is unavailable).
 assert.equal(routeSearchProviderId('qwen-token-plan-cn'), PROVIDER_ID)

@@ -517,6 +517,19 @@ export function readWorkBuddyTokens(env = process.env) {
   const home = env.DSH_HOME || join(homedir(), '.dsh')
   const root = env.DSH_WORKBUDDY_VAULT_DIR || join(home, 'workbuddy-vault')
   const tokens = []
+  // The plugin's own WorkBuddy login (written by workbuddy-login.mjs).
+  try {
+    const own = JSON.parse(readFileSync(join(home, 'dsh-qwen-search', 'workbuddy-auth.json'), 'utf8'))
+    if (typeof own?.accessToken === 'string' && own.accessToken.length > 20) {
+      tokens.push({
+        region: typeof own.region === 'string' ? own.region : 'cn',
+        accessToken: own.accessToken,
+        accountId: typeof own.accountId === 'string' ? own.accountId : 'workbuddy-login',
+      })
+    }
+  } catch {
+    // No plugin-owned login yet.
+  }
   for (const region of ['cn', 'global']) {
     let files = []
     try { files = readdirSync(join(root, region)) } catch { continue }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { queryWorkBuddyNative, createRouterProvider, readWorkBuddyTokens } from '../index.js'
 
 const vault = mkdtempSync(join(tmpdir(), 'dsh-qwen-search-vault-'))
+process.env.DSH_HOME = vault
 mkdirSync(join(vault, 'cn'), { recursive: true })
 writeFileSync(join(vault, 'cn', 'acc1.json'), JSON.stringify({
   accountId: 'acc1',
@@ -38,6 +39,15 @@ assert.equal(result.sources.length, 2)
 assert.deepEqual(result.sources[0], { url: 'https://a.test/1', title: 'T1', snippet: 'S1' })
 assert.equal(result.sources[1].publishedAt, '2026-12-28')
 
+// Plugin-owned login file (written by workbuddy-login.mjs) is also read.
+mkdirSync(join(vault, 'dsh-qwen-search'), { recursive: true })
+writeFileSync(join(vault, 'dsh-qwen-search', 'workbuddy-auth.json'), JSON.stringify({
+  region: 'cn', accountId: 'own-acc', accessToken: 'own-login-token-0123456789abcdef',
+}))
+const withOwn = readWorkBuddyTokens()
+assert.equal(withOwn.length, 2)
+assert.equal(withOwn[0].accessToken, 'own-login-token-0123456789abcdef')
+
 // Router: when no WorkBuddy provider is registered, the native bridge is used first.
 let qwenCalled = false
 const fakeQwen = { id: 'qwen-token-plan', available: () => true, async search() { qwenCalled = true; return { sources: [], truncated: false } } }
@@ -48,6 +58,7 @@ assert.equal(qwenCalled, false)
 
 // Missing vault → clear credential-missing code (router then falls back).
 process.env.DSH_WORKBUDDY_VAULT_DIR = join(vault, 'nope')
+process.env.DSH_HOME = join(vault, 'nope-home')
 await assert.rejects(() => queryWorkBuddyNative({ query: 'hello' }), (e) => e.code === 'WEB_WORKBUDDY_CREDENTIAL_MISSING')
 
 rmSync(vault, { recursive: true, force: true })
