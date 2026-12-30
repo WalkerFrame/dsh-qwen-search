@@ -20,7 +20,10 @@ import {
 
 export const DSHGO_PANEL_ID = 'qwen-search'
 const OWN_ROUTER_ID = 'dsh-qwen-websearch-auto'
-const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
+export const WORKBUDDY_SEARCH_IDS = ['dsh-connect-workbuddy-search', 'dsh-go-workbuddy-search']
+export function isWorkBuddySearchProviderId(id) {
+  return typeof id === 'string' && /workbuddy/i.test(id) && /search/i.test(id)
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const VAULT_NOTE_ZH = '标有「WorkBuddy 插件」的账号由 WorkBuddy 插件（dsh-connect-workbuddy / 手机上的 dsh-go-workbuddy）保存，不能在本页删除或退出；请到 设置 → WorkBuddy（手机上的 WB 面板/胶囊）里退出登录。'
 const VAULT_ACTIVE_ZH = '当前账号来自 WorkBuddy 插件；要退出它，请到 设置 → WorkBuddy（手机上的 WB 面板/胶囊）里退出登录。'
@@ -47,9 +50,12 @@ function expiresMs(value) {
 }
 
 /**
- * If dsh-go-workbuddy took over the host `web.searchProvider`, point it back
+ * If a WorkBuddy plugin took over the host `web.searchProvider`, point it back
  * at this plugin's router when running on DSH Go. Other explicit choices are
- * left alone; only the WorkBuddy plugin's own search id is replaced.
+ * left alone; only WorkBuddy search provider ids are replaced. Known ids and
+ * any other registered id containing both `workbuddy` and `search` are
+ * recognized (desktop uses dsh-connect-workbuddy-search, DSH Go uses
+ * dsh-go-workbuddy-search on current versions).
  */
 export async function ensureOwnRouterSelected(settings) {
   if (!settings || typeof settings.describe !== 'function' || typeof settings.mutate !== 'function') {
@@ -72,7 +78,7 @@ export async function ensureOwnRouterSelected(settings) {
   }
   let row = findRow()
   if (!row) return { changed: false, reason: 'not-found' }
-  if (currentProvider(row) !== WORKBUDDY_SEARCH_ID) return { changed: false, reason: 'not-taken-over' }
+  if (!isWorkBuddySearchProviderId(currentProvider(row))) return { changed: false, reason: 'not-taken-over' }
 
   let lastError
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -85,7 +91,7 @@ export async function ensureOwnRouterSelected(settings) {
         await sleep(150)
         row = findRow()
         if (!row) return { changed: false, reason: 'not-found' }
-        if (currentProvider(row) !== WORKBUDDY_SEARCH_ID) return { changed: false, reason: 'not-taken-over' }
+        if (!isWorkBuddySearchProviderId(currentProvider(row))) return { changed: false, reason: 'not-taken-over' }
         continue
       }
       break

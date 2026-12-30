@@ -19,11 +19,13 @@ It registers three providers:
   text is intentionally dropped instead of being returned as a summary.
 - `dsh-qwen-websearch-auto` — the **router** (selected in the bundle patch).
   **WorkBuddy is the highest priority**. A registered WorkBuddy search provider
-  (`dsh-connect-workbuddy-search`) is used first when it is `available()`,
-  regardless of the model route. If it is unavailable, WorkBuddy accounts saved by
-  a WorkBuddy plugin are used via the native WorkBuddy bridge; this plugin's own
-  signed-in accounts are the fallback. If no WorkBuddy provider or account is
-  available, the search dispatches by the current model route (`request.llmProvider`):
+  — `dsh-connect-workbuddy-search` on desktop, `dsh-go-workbuddy-search` on DSH Go,
+  or any other registered id containing both `workbuddy` and `search` — is used
+  first when it is `available()`, regardless of the model route. If it is
+  unavailable, WorkBuddy accounts saved by a WorkBuddy plugin are used via the
+  native WorkBuddy bridge; this plugin's own signed-in accounts are the fallback.
+  If no WorkBuddy provider or account is available, the search dispatches by the
+  current model route (`request.llmProvider`):
   `qwen-token-plan*` → Qwen, `deepseek-official` / `deepseek-account` → `deepseek-official`,
   other `deepseek*` → `deepseek-search-api`, unknown → Qwen. A missing/unavailable target
   provider falls back to Qwen.
@@ -70,7 +72,8 @@ It registers three providers:
 Normally no DeepSeek per-search endpoint is used; only quota-exhaustion errors hand
 the search to DSH's official DeepSeek Search API. Note: WorkBuddy's own web-search
 switch, when enabled, takes over `web.searchProvider` at startup (points it at
-`dsh-connect-workbuddy-search`); to keep the router selected, set
+`dsh-connect-workbuddy-search` on desktop or `dsh-go-workbuddy-search` on DSH Go);
+to keep the router selected, set
 `web.searchProvider: dsh-qwen-websearch-auto` after enabling WorkBuddy search.
 
 ## Why this provider

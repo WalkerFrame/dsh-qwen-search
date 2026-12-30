@@ -63,6 +63,17 @@ assert.deepEqual(await run('deepseek-something'), ['deepseek-search-api'])
 assert.deepEqual(await run('other-model'), [PROVIDER_ID])
 assert.deepEqual(await run(undefined), [PROVIDER_ID])
 
+// DSH Go's WorkBuddy plugin registers under a different id and is recognized too.
+providers.set('dsh-go-workbuddy-search', makeFake('dsh-go-workbuddy-search'))
+for (const route of ['qwen-token-plan-cn', 'deepseek-official', 'other-model']) {
+  assert.deepEqual(await run(route), ['dsh-go-workbuddy-search'])
+}
+providers.delete('dsh-go-workbuddy-search')
+// Any other registered provider id containing workbuddy + search is recognized.
+providers.set('dsh-future-workbuddy-search', makeFake('dsh-future-workbuddy-search'))
+assert.deepEqual(await run('other-model'), ['dsh-future-workbuddy-search'])
+providers.delete('dsh-future-workbuddy-search')
+
 // WorkBuddy missing and the routed provider unavailable → Qwen.
 providers.delete('dsh-connect-workbuddy-search')
 assert.deepEqual(await run('qwen-token-plan-cn'), [PROVIDER_ID])
@@ -101,16 +112,16 @@ globalThis.fetch = async (url, init) => {
   throw new Error(`unexpected fetch ${target}`)
 }
 const makeWorkBuddyProvider = (ok) => ({
-  id: 'dsh-connect-workbuddy-search',
+  id: 'dsh-go-workbuddy-search',
   available: () => ok,
   async search() { calls.push('workbuddy-provider'); return { sources: [], truncated: false } },
 })
-providers.set('dsh-connect-workbuddy-search', makeWorkBuddyProvider(true))
+providers.set('dsh-go-workbuddy-search', makeWorkBuddyProvider(true))
 calls = []
 await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
 assert.deepEqual(calls, ['workbuddy-provider'])
 assert.equal(fetchedAuth.length, 0)
-providers.set('dsh-connect-workbuddy-search', makeWorkBuddyProvider(false))
+providers.set('dsh-go-workbuddy-search', makeWorkBuddyProvider(false))
 calls = []
 const mixedResult = await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
 assert.equal(calls.length, 0)

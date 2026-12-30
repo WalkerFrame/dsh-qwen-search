@@ -31,8 +31,10 @@ import {
 } from './workbuddy-login-core.js'
 import {
   DSHGO_PANEL_ID,
+  WORKBUDDY_SEARCH_IDS,
   createDshGoNativePanel,
   ensureOwnRouterSelected,
+  isWorkBuddySearchProviderId,
 } from './dshgo-native.js'
 
 export const name = 'web-search-qwen'
@@ -46,7 +48,7 @@ export const PROVIDER_ID = 'qwen-token-plan'
 /** Router provider id: dispatches per model route (request.llmProvider). */
 export const ROUTER_PROVIDER_ID = 'dsh-qwen-websearch-auto'
 export const FETCH_PROVIDER_ID = 'qwen-web-extractor'
-const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
+const WORKBUDDY_SEARCH_ID = WORKBUDDY_SEARCH_IDS[0]
 const WORKBUDDY_SEARCH_BASE = 'https://copilot.tencent.com'
 const WORKBUDDY_LOGIN_ROUTE = '/plugins/dsh-qwen-search/workbuddy-login'
 const OFFICIAL_SEARCH_ID = 'deepseek-official'
@@ -643,8 +645,29 @@ export function createRouterProvider(ctx, qwenProvider) {
         && (typeof provider.available !== 'function' || provider.available())
       // Highest priority when enabled: WorkBuddy search, independent of the model route.
       if (workBuddySearchEnabled()) {
-        // 1. Prefer a WorkBuddy plugin's registered search provider.
-        const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
+        // 1. Prefer a WorkBuddy plugin's registered search provider. Desktop
+        // uses dsh-connect-workbuddy-search; DSH Go registers
+        // dsh-go-workbuddy-search. Also recognize any other registered id
+        // containing both "workbuddy" and "search".
+        const findWorkBuddyProvider = () => {
+          for (const id of WORKBUDDY_SEARCH_IDS) {
+            const provider = lookupSearchProvider(ctx, id)
+            if (isUsable(provider)) return provider
+          }
+          try {
+            const registry = ctx?.web?.searchProviders
+            if (registry && typeof registry.keys === 'function') {
+              for (const id of registry.keys()) {
+                if (typeof id !== 'string' || WORKBUDDY_SEARCH_IDS.includes(id)) continue
+                if (!isWorkBuddySearchProviderId(id)) continue
+                const provider = lookupSearchProvider(ctx, id)
+                if (isUsable(provider)) return provider
+              }
+            }
+          } catch {}
+          return undefined
+        }
+        const workbuddy = findWorkBuddyProvider()
         if (isUsable(workbuddy)) {
           try {
             return await workbuddy.search(request, signal)

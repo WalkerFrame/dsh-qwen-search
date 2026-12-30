@@ -78,6 +78,14 @@ assert.equal(settings.mutated.length, 1)
 assert.equal((await ensureOwnRouterSelected(makeWebSettings({ missing: true }))).reason, 'not-found')
 assert.equal((await ensureOwnRouterSelected(null)).reason, 'settings-unavailable')
 
+// Both desktop and DSH Go WorkBuddy provider ids are treated as a takeover.
+settings = makeWebSettings({ provider: 'dsh-go-workbuddy-search' })
+result = await ensureOwnRouterSelected(settings)
+assert.equal(result.changed, true)
+assert.equal(settings.row.value.searchProvider, 'dsh-qwen-websearch-auto')
+settings = makeWebSettings({ provider: 'dsh-other-workbuddy-search' })
+assert.equal((await ensureOwnRouterSelected(settings)).changed, true)
+
 // --- Native panel: own accounts, switching, deleting, logout, toggle ----------
 const credential = (accountId, nickname) => ({
   version: 1, region: 'cn', base: 'https://www.codebuddy.cn', accountId, nickname,

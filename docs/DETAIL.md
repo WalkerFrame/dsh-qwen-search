@@ -8,8 +8,10 @@ Token Plan's `web_extractor`.
 ## What it does
 
 - `dsh-qwen-websearch-auto` (the router, selected by the bundle patch):
-  1. WorkBuddy search provider (`dsh-connect-workbuddy-search`) registered and
-     available → every model uses WorkBuddy;
+  1. WorkBuddy search provider (`dsh-connect-workbuddy-search` on desktop,
+     `dsh-go-workbuddy-search` on DSH Go, or any other registered id containing
+     both `workbuddy` and `search`) registered and available → every model uses
+     WorkBuddy;
   2. otherwise, a **native WorkBuddy bridge** reads the saved sign-in token and calls
      `https://copilot.tencent.com/agenttool/v1/search` directly (no
      `dsh-connect-workbuddy` plugin required);

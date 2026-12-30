@@ -6,7 +6,7 @@
 
 - 注册三个提供方：
   - `dsh-qwen-websearch-auto`（路由，默认选中）：
-    1. WorkBuddy 搜索提供方（`dsh-connect-workbuddy-search`）已注册且可用 → **所有模型都走 WorkBuddy**（结构化结果：标题 / URL / 摘要）；
+    1. WorkBuddy 搜索提供方（电脑端 `dsh-connect-workbuddy-search`、手机 DSH Go 的 `dsh-go-workbuddy-search`，或其他注册 ID 同时包含 `workbuddy` 和 `search` 的提供方）已注册且可用 → **所有模型都走 WorkBuddy**（结构化结果：标题 / URL / 摘要）；
     2. 没装 `dsh-connect-workbuddy` 时，用 WorkBuddy 登录凭据直连它的搜索接口（原生桥）；
     3. 都不可用 → 按模型路由回退：千问模型 → 千问；DeepSeek → DeepSeek 官方搜索；其他 → 千问。
   - `qwen-token-plan`：千问 Responses API 的 `web_search`。只返回结构化来源（URL，标题尽力回读页面 `<title>`），不再把千问生成的总结当搜索结果。额度耗尽时回退 `deepseek-search-api`。
