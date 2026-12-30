@@ -249,5 +249,32 @@ assert.equal(patch.accountItems[0].title, '第三账号')
 assert.equal(patch.accountItems[0].trailing, '当前')
 assert.match(patch.hint, /搜索使用本插件保存的 WorkBuddy 账号/)
 
+// --- Last search route diagnostic (native panel) ------------------------------
+controller = createDshGoNativePanel({
+  env,
+  getStatus: () => ({
+    workbuddyEnabled: true,
+    accounts: [],
+    lastSearch: { at: Date.UTC(2026, 11, 30, 4, 5, 6), kind: 'workbuddy-provider', providerId: 'dsh-go-workbuddy-search' },
+  }),
+})
+patch = controller.buildPatch(true)
+assert.match(patch.lastSearchText, /最近一次搜索：/)
+assert.match(patch.lastSearchText, /WorkBuddy 提供方/)
+assert.match(patch.lastSearchText, /dsh-go-workbuddy-search/)
+assert.match(patch.lastSearchText, /积分搜索/)
+assert.ok(JSON.stringify(controller.panel.view({}, { locale: 'zh-CN' })).includes('"$":"data.lastSearchText"'))
+patch = createDshGoNativePanel({
+  env,
+  getStatus: () => ({ workbuddyEnabled: true, accounts: [], lastSearch: { at: Date.now(), kind: 'workbuddy-native' } }),
+}).buildPatch(true)
+assert.match(patch.lastSearchText, /WorkBuddy 原生桥/)
+assert.match(patch.lastSearchText, /不计积分/)
+patch = createDshGoNativePanel({
+  env,
+  getStatus: () => ({ workbuddyEnabled: true, accounts: [] }),
+}).buildPatch(false)
+assert.match(patch.lastSearchText, /no record yet/)
+
 rmSync(root, { recursive: true, force: true })
 console.log('dshgo-native: standalone native panel + own WorkBuddy login controls ok')

@@ -42,6 +42,14 @@ window.__ModuleLoader__.load({
       'toggleTitle': '优先使用 WorkBuddy 搜索',
       'toggleHint': '开启时联网搜索优先走 WorkBuddy；关闭后不使用 WorkBuddy，按当前模型路由回退到千问 / DeepSeek。登录凭据会保留。',
       'toggleFailed': '切换开关失败：{message}',
+      'lastSearchTitle': '最近一次搜索路由',
+      'lastSearchNone': '暂无记录（搜索一次后刷新查看）',
+      'lastSearchNote': '这里只显示搜索实际走的路径，不显示 WorkBuddy 积分余额；显示“积分搜索”才表示走了对方的 WorkBuddy 搜索提供方。',
+      'lastWorkBuddyProvider': 'WorkBuddy 提供方（{providerId}，积分搜索）',
+      'lastWorkBuddyNative': '本插件 WorkBuddy 原生桥（不计积分）',
+      'lastModelRoute': '模型路由回退（{providerId}）',
+      'lastQwenFallback': 'Qwen 兜底（qwen-token-plan）',
+      'lastUnknownRoute': '未知路径（{providerId}）',
       'checking': '正在检查登录状态…',
       'loggedIn': '已登录',
       'notLoggedIn': '未登录',
@@ -93,6 +101,14 @@ window.__ModuleLoader__.load({
       'toggleTitle': 'Prefer WorkBuddy search',
       'toggleHint': 'When on, web search uses WorkBuddy first. When off, WorkBuddy is not used and search falls back by model route to Qwen or DeepSeek. Saved accounts are kept.',
       'toggleFailed': 'Could not change the switch: {message}',
+      'lastSearchTitle': 'Last search route',
+      'lastSearchNone': 'No record yet (run a search and refresh)',
+      'lastSearchNote': 'This only shows the route actually used, not the WorkBuddy credit balance. “credit search” means the other WorkBuddy provider was used.',
+      'lastWorkBuddyProvider': 'WorkBuddy provider ({providerId}, credit search)',
+      'lastWorkBuddyNative': "This plugin's WorkBuddy native bridge (no credits)",
+      'lastModelRoute': 'Model-route fallback ({providerId})',
+      'lastQwenFallback': 'Qwen fallback (qwen-token-plan)',
+      'lastUnknownRoute': 'Unknown route ({providerId})',
       'checking': 'Checking sign-in status…',
       'loggedIn': 'Signed in',
       'notLoggedIn': 'Not signed in',
@@ -156,6 +172,13 @@ window.__ModuleLoader__.load({
       rootMobile: { padding: '4px 0 20px' },
       panelMobile: { padding: '12px 12px' },
       toggleRowMobile: { padding: '12px 12px', gap: '10px' },
+      diagBox: {
+        padding: '10px 14px', marginBottom: '14px', borderRadius: '12px',
+        border: '1px solid var(--dsw-alias-border-l2, #36373b)',
+        background: 'var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.06))',
+      },
+      diagTitle: { fontWeight: 600, fontSize: '13px' },
+      diagValue: { margin: '4px 0 0', fontSize: '13px', wordBreak: 'break-word' },
       actionsMobile: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' },
       accountRowMobile: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' },
       rowActionsMobile: { width: '100%', flexWrap: 'wrap' },
@@ -272,6 +295,29 @@ window.__ModuleLoader__.load({
       return n < 1e12 ? n * 1000 : n
     }
 
+    function clockTime(ms) {
+      const date = new Date(Number(ms))
+      if (!Number.isFinite(date.getTime())) return ''
+      const pad = (value) => String(value).padStart(2, '0')
+      return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    }
+
+    function lastSearchText(st, t) {
+      const last = st && typeof st.lastSearch === 'object' && st.lastSearch ? st.lastSearch : null
+      if (!last) return t('lastSearchNone')
+      const providerId = String(last.providerId || '').trim().slice(0, 80)
+      let label
+      switch (last.kind) {
+        case 'workbuddy-provider': label = t('lastWorkBuddyProvider', { providerId: providerId || '?' }); break
+        case 'workbuddy-native': label = t('lastWorkBuddyNative'); break
+        case 'model-route': label = t('lastModelRoute', { providerId: providerId || '?' }); break
+        case 'qwen-fallback': label = t('lastQwenFallback'); break
+        default: label = t('lastUnknownRoute', { providerId: providerId || String(last.kind || '?') })
+      }
+      const time = clockTime(last.at)
+      return (time ? time + ' · ' : '') + label
+    }
+
     function statusFromResponse(data) {
       return data && data.status && typeof data.status === 'object' ? data.status : data
     }
@@ -306,12 +352,30 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const refreshStatusQuiet = useCallback(async () => {
+        try {
+          const data = await requestJson(ROUTE, { method: 'GET' })
+          setStatus({ phase: 'ready', data: statusFromResponse(data) })
+        } catch {
+          // Keep the last ready state on a transient failure.
+        }
+      }, [])
+
       useEffect(() => {
         refreshStatus()
         return () => {
           if (copyTimer.current) clearTimeout(copyTimer.current)
         }
       }, [refreshStatus])
+
+      // Keep the "last search route" diagnostic fresh while this panel is open.
+      useEffect(() => {
+        const interval = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          refreshStatusQuiet()
+        }, 5000)
+        return () => clearInterval(interval)
+      }, [refreshStatusQuiet])
 
       // Responsive layout: narrow phone viewport or a narrow settings pane.
       useEffect(() => {
@@ -552,6 +616,13 @@ window.__ModuleLoader__.load({
             disabled: busy === 'toggle', onClick: toggleWorkBuddy,
             style: Object.assign({}, styles.switchTrack(isEnabled, narrow), busy === 'toggle' ? { opacity: 0.6 } : null),
           }, e('span', { style: styles.switchThumb(isEnabled, narrow) })),
+        ))
+
+        // Last search route diagnostic (desktop Web settings).
+        children.push(e('div', { key: 'last-search', style: styles.diagBox },
+          e('div', { style: styles.diagTitle }, t('lastSearchTitle')),
+          e('p', { style: styles.diagValue }, lastSearchText(st, t)),
+          e('p', { style: styles.hint }, t('lastSearchNote')),
         ))
 
         // Account list panel.

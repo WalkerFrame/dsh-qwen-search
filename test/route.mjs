@@ -3,7 +3,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveWorkBuddyAccount } from '../workbuddy-login-core.js'
-import { createRouterProvider, routeSearchProviderId, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
+import {
+  createRouterProvider,
+  routeSearchProviderId,
+  PROVIDER_ID,
+  ROUTER_PROVIDER_ID,
+  getLastSearchRoute,
+  workBuddyLoginStatus,
+} from '../index.js'
 
 // No WorkBuddy vault for this unit test: the native bridge must stay inactive here.
 process.env.DSH_WORKBUDDY_VAULT_DIR = join(tmpdir(), `dsh-qwen-search-no-vault-${process.pid}`)
@@ -21,6 +28,7 @@ assert.equal(routeSearchProviderId('unknown-provider'), PROVIDER_ID)
 assert.equal(routeSearchProviderId(undefined), PROVIDER_ID)
 
 let calls = []
+const logs = []
 const makeFake = (id) => ({
   id,
   available: () => true,
@@ -35,7 +43,7 @@ const providers = new Map([
   ['deepseek-official', makeFake('deepseek-official')],
   ['deepseek-search-api', makeFake('deepseek-search-api')],
 ])
-const ctx = { web: { searchProviders: providers } }
+const ctx = { web: { searchProviders: providers }, logger: { info(line) { logs.push(line) } } }
 const router = createRouterProvider(ctx, fakeQwen)
 assert.equal(router.id, ROUTER_PROVIDER_ID)
 
@@ -49,6 +57,10 @@ const run = async (llmProvider) => {
 for (const route of ['qwen-token-plan-cn', 'deepseek-official', 'deepseek-account', 'deepseek-something', 'other-model', undefined]) {
   assert.deepEqual(await run(route), ['dsh-connect-workbuddy-search'])
 }
+assert.equal(getLastSearchRoute().kind, 'workbuddy-provider')
+assert.equal(getLastSearchRoute().providerId, 'dsh-connect-workbuddy-search')
+assert.equal(workBuddyLoginStatus(process.env).lastSearch.providerId, 'dsh-connect-workbuddy-search')
+assert.ok(logs.some((line) => line.includes('last search route=workbuddy-provider') && line.includes('dsh-connect-workbuddy-search')))
 
 // WorkBuddy unavailable → fall back by model route.
 providers.set('dsh-connect-workbuddy-search', {
@@ -62,16 +74,21 @@ assert.deepEqual(await run('deepseek-account'), ['deepseek-official'])
 assert.deepEqual(await run('deepseek-something'), ['deepseek-search-api'])
 assert.deepEqual(await run('other-model'), [PROVIDER_ID])
 assert.deepEqual(await run(undefined), [PROVIDER_ID])
+assert.equal(getLastSearchRoute().kind, 'model-route')
+assert.equal(getLastSearchRoute().providerId, PROVIDER_ID)
 
 // DSH Go's WorkBuddy plugin registers under a different id and is recognized too.
 providers.set('dsh-go-workbuddy-search', makeFake('dsh-go-workbuddy-search'))
 for (const route of ['qwen-token-plan-cn', 'deepseek-official', 'other-model']) {
   assert.deepEqual(await run(route), ['dsh-go-workbuddy-search'])
 }
+assert.equal(getLastSearchRoute().kind, 'workbuddy-provider')
+assert.equal(getLastSearchRoute().providerId, 'dsh-go-workbuddy-search')
 providers.delete('dsh-go-workbuddy-search')
 // Any other registered provider id containing workbuddy + search is recognized.
 providers.set('dsh-future-workbuddy-search', makeFake('dsh-future-workbuddy-search'))
 assert.deepEqual(await run('other-model'), ['dsh-future-workbuddy-search'])
+assert.equal(getLastSearchRoute().providerId, 'dsh-future-workbuddy-search')
 providers.delete('dsh-future-workbuddy-search')
 
 // WorkBuddy missing and the routed provider unavailable → Qwen.
@@ -83,6 +100,7 @@ providers.set('deepseek-official', {
   async search() { throw new Error('should not be called') },
 })
 assert.deepEqual(await run('deepseek-official'), [PROVIDER_ID])
+assert.equal(getLastSearchRoute().kind, 'qwen-fallback')
 
 // Registered WorkBuddy provider first; if unavailable, use the read-only
 // WorkBuddy-plugin account before this plugin's own saved account.
@@ -121,6 +139,8 @@ calls = []
 await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
 assert.deepEqual(calls, ['workbuddy-provider'])
 assert.equal(fetchedAuth.length, 0)
+assert.equal(getLastSearchRoute().kind, 'workbuddy-provider')
+assert.equal(getLastSearchRoute().providerId, 'dsh-go-workbuddy-search')
 providers.set('dsh-go-workbuddy-search', makeWorkBuddyProvider(false))
 calls = []
 const mixedResult = await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
@@ -128,6 +148,7 @@ assert.equal(calls.length, 0)
 assert.equal(mixedResult.sources[0].url, 'https://example.com')
 assert.equal(fetchedAuth.length, 1)
 assert.match(fetchedAuth[0], /^Bearer tok-readonly-/)
+assert.equal(getLastSearchRoute().kind, 'workbuddy-native')
 rmSync(mixedHome, { recursive: true, force: true })
 process.env.DSH_HOME = previousHome
 process.env.DSH_WORKBUDDY_VAULT_DIR = previousVault

@@ -54,6 +54,25 @@ const WORKBUDDY_LOGIN_ROUTE = '/plugins/dsh-qwen-search/workbuddy-login'
 const OFFICIAL_SEARCH_ID = 'deepseek-official'
 const SEARCH_API_ID = 'deepseek-search-api'
 
+let lastSearchRoute = null
+
+/** The most recent successful search route chosen by the router (diagnostics). */
+export function getLastSearchRoute() {
+  return lastSearchRoute ? { ...lastSearchRoute } : null
+}
+
+function recordSearchRoute(ctx, route) {
+  const entry = { at: Date.now(), ...route }
+  lastSearchRoute = entry
+  const suffix = entry.providerId ? ` provider=${entry.providerId}` : ''
+  const line = `[dsh-qwen-search] last search route=${entry.kind}${suffix}`
+  try {
+    if (typeof ctx?.logger?.info === 'function') ctx.logger.info(line)
+    else if (typeof ctx?.logger?.warn === 'function') ctx.logger.warn(line)
+  } catch {}
+  return entry
+}
+
 const DEFAULT_API_KEY_ENV = 'QWEN_TOKEN_PLAN_API_KEY'
 const DEFAULT_BASE_URL = 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1'
 const DEFAULT_MODEL = 'qwen3.8-flash'
@@ -652,7 +671,7 @@ export function createRouterProvider(ctx, qwenProvider) {
         const findWorkBuddyProvider = () => {
           for (const id of WORKBUDDY_SEARCH_IDS) {
             const provider = lookupSearchProvider(ctx, id)
-            if (isUsable(provider)) return provider
+            if (isUsable(provider)) return { provider, id: String(provider.id || id) }
           }
           try {
             const registry = ctx?.web?.searchProviders
@@ -661,16 +680,18 @@ export function createRouterProvider(ctx, qwenProvider) {
                 if (typeof id !== 'string' || WORKBUDDY_SEARCH_IDS.includes(id)) continue
                 if (!isWorkBuddySearchProviderId(id)) continue
                 const provider = lookupSearchProvider(ctx, id)
-                if (isUsable(provider)) return provider
+                if (isUsable(provider)) return { provider, id: String(provider.id || id) }
               }
             }
           } catch {}
           return undefined
         }
         const workbuddy = findWorkBuddyProvider()
-        if (isUsable(workbuddy)) {
+        if (workbuddy) {
           try {
-            return await workbuddy.search(request, signal)
+            const result = await workbuddy.provider.search(request, signal)
+            recordSearchRoute(ctx, { kind: 'workbuddy-provider', providerId: workbuddy.id })
+            return result
           } catch (error) {
             try {
               ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy provider search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
@@ -684,7 +705,9 @@ export function createRouterProvider(ctx, qwenProvider) {
         try { hasAccounts = listWorkBuddyAccounts().length > 0 } catch {}
         if (hasAccounts) {
           try {
-            return await queryWorkBuddyNative(request, signal)
+            const result = await queryWorkBuddyNative(request, signal)
+            recordSearchRoute(ctx, { kind: 'workbuddy-native' })
+            return result
           } catch (error) {
             try {
               ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
@@ -699,9 +722,14 @@ export function createRouterProvider(ctx, qwenProvider) {
           ? qwenProvider
           : lookupSearchProvider(ctx, wanted)
       if (isUsable(provider)) {
-        return await provider.search(request, signal)
+        const result = await provider.search(request, signal)
+        const providerId = String(provider.id || (provider === qwenProvider ? PROVIDER_ID : wanted || 'unknown'))
+        recordSearchRoute(ctx, { kind: 'model-route', providerId })
+        return result
       }
-      return await qwenProvider.search(request, signal)
+      const result = await qwenProvider.search(request, signal)
+      recordSearchRoute(ctx, { kind: 'qwen-fallback', providerId: PROVIDER_ID })
+      return result
     },
   }
   return router
@@ -719,6 +747,7 @@ export function workBuddyLoginStatus(env = process.env) {
     loggedIn: accounts.length > 0,
     workbuddyEnabled: workBuddySearchEnabled(env),
     sidebarVisible: workBuddySidebarVisible(env),
+    lastSearch: getLastSearchRoute(),
     activeKey: active ? active.key : null,
     source: active ? active.source : null,
     region: active?.region ?? 'cn',

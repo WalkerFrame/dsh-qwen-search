@@ -49,6 +49,39 @@ function expiresMs(value) {
   return n < 1e12 ? n * 1000 : n
 }
 
+function clockTime(ms) {
+  const date = new Date(Number(ms))
+  if (!Number.isFinite(date.getTime())) return ''
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function lastSearchText(last, zh) {
+  if (!last || typeof last !== 'object') {
+    return zh ? '最近一次搜索：暂无记录（搜索一次后刷新查看）' : 'Last search: no record yet (run a search and refresh)'
+  }
+  const providerId = String(last.providerId || '').trim()
+  let label
+  switch (last.kind) {
+    case 'workbuddy-provider':
+      label = zh ? `WorkBuddy 提供方（${providerId || '未知'}，积分搜索）` : `WorkBuddy provider (${providerId || 'unknown'}, credit search)`
+      break
+    case 'workbuddy-native':
+      label = zh ? '本插件 WorkBuddy 原生桥（不计积分）' : "This plugin's WorkBuddy native bridge (no credits)"
+      break
+    case 'model-route':
+      label = zh ? `模型路由回退（${providerId || '未知'}）` : `Model-route fallback (${providerId || 'unknown'})`
+      break
+    case 'qwen-fallback':
+      label = zh ? 'Qwen 兜底（qwen-token-plan）' : 'Qwen fallback (qwen-token-plan)'
+      break
+    default:
+      label = zh ? `未知路径（${providerId || String(last.kind || '未知')}）` : `Unknown route (${providerId || String(last.kind || 'unknown')})`
+  }
+  const time = clockTime(last.at)
+  return zh ? `最近一次搜索：${time ? `${time} · ` : ''}${label}` : `Last search: ${time ? `${time} · ` : ''}${label}`
+}
+
 /**
  * If a WorkBuddy plugin took over the host `web.searchProvider`, point it back
  * at this plugin's router when running on DSH Go. Other explicit choices are
@@ -154,6 +187,7 @@ export function createDshGoNativePanel(options = {}) {
     const searchText = enabled
       ? (zh ? 'WorkBuddy 搜索：已开启' : 'WorkBuddy search: on')
       : (zh ? 'WorkBuddy 搜索：已关闭' : 'WorkBuddy search: off')
+    const lastSearch = lastSearchText(status.lastSearch, zh)
     const activeExpired = active ? (() => {
       const ms = expiresMs(active.expiresAt)
       return ms > 0 && ms <= Date.now()
@@ -235,6 +269,7 @@ export function createDshGoNativePanel(options = {}) {
     return {
       loginText,
       searchText,
+      lastSearchText: lastSearch,
       accountText,
       accountItems,
       deleteActions,
@@ -339,6 +374,7 @@ export function createDshGoNativePanel(options = {}) {
           tone: 'muted',
         },
         { type: 'text', text: { $: 'data.searchText' } },
+        { type: 'text', text: { $: 'data.lastSearchText' }, tone: 'muted' },
         { type: 'text', text: { $: 'data.loginText' } },
         { type: 'text', text: { $: 'data.accountText' }, tone: 'muted' },
         { type: 'list', items: { $: 'data.accountItems' } },

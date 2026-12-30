@@ -35,6 +35,13 @@ It registers three providers:
   It calls `https://copilot.tencent.com/agenttool/v1/search` directly with
   `Authorization: Bearer <accessToken>`.
 
+  **Search-route diagnostic:** both the desktop **WorkBuddy 登录** settings page and
+  the DSH Go native panel show the **last search route** (with time): a WorkBuddy
+  provider and its registered id (credit search), this plugin's WorkBuddy native
+  bridge (no credits), model-route fallback, or Qwen fallback. Each search also logs
+  `[dsh-qwen-search] last search route=...` to the Host log. This diagnoses which
+  path was actually used; it does not read or display the WorkBuddy credit balance.
+
   **Signing in without `dsh-connect-workbuddy`:** the same **WorkBuddy 登录** panel
   appears in two places — **Settings → WorkBuddy 登录** and the plugin's own
   **Plugins → Qwen 联网搜索 → 设置** tab. It has a **优先使用 WorkBuddy 搜索** master
@@ -122,9 +129,10 @@ the panel depends on them: it shows only those read-only accounts, uses them
 explanation as the desktop settings. This plugin's own accounts stay saved but
 hidden as fallbacks. When no WorkBuddy-plugin account exists, the panel shows
 this plugin's own accounts and its own WorkBuddy sign-in / add / switch / sign out
-/ delete / search toggle controls. No WorkBuddy plugin configuration is ever
-modified. If another WorkBuddy plugin took over the host `web.searchProvider`,
-the DSH Go integration points it back at this plugin's router.
+/ delete / search toggle controls. The panel also shows the last search route
+diagnostic described above. No WorkBuddy plugin configuration is ever modified.
+If another WorkBuddy plugin took over the host `web.searchProvider`, the DSH Go
+integration points it back at this plugin's router.
 
 For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:

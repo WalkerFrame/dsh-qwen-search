@@ -31,6 +31,7 @@
 - 标有 **WorkBuddy 插件** 的账号来自 `dsh-connect-workbuddy`（`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`），只能查看或切换使用，不能在本页删除/退出；页面会提示到 **设置 → WorkBuddy** 里退出登录。
 - **优先使用其他 WorkBuddy 插件账号（只读）**：手机上安装并在 `dsh-go-workbuddy` 里登录后，本插件会读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（标为「WorkBuddy 插件」，只读）；电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样兼容。只要存在这类只读账号，本插件就优先使用它（先使用其他插件已注册的 WorkBuddy 搜索提供方，其次使用只读凭据）；本插件自己登录的账号保留为后备。本插件不修改其他 WorkBuddy 插件的配置。
 - **DSH Go 原生面板**：手机版「全部功能」里会出现 **Qwen 联网搜索** 原生卡片。有只读账号时，面板只显示只读账号、说明文字和电脑端一致；没有只读账号时才显示本插件自己保存的账号，并提供 **登录 WorkBuddy / 添加账号、查看账号列表、点账号切换、退出当前账号、删除其他本插件账号、开启/关闭 WorkBuddy 搜索、刷新**。如果别的 WorkBuddy 插件把宿主搜索提供方切走了，DSH Go 上会把它切回本插件的路由器（不改那个插件的配置）。
+- **最近一次搜索路由诊断**：电脑端 Web 设置页和手机 DSH Go 原生面板都会显示最近一次搜索实际走过的路径和时间，例如 `WorkBuddy 提供方（dsh-go-workbuddy-search，积分搜索）`、`本插件 WorkBuddy 原生桥（不计积分）`、`模型路由回退（提供方 ID）` 或 `Qwen 兜底`；每次搜索也会向 Host 日志写入 `[dsh-qwen-search] last search route=...`。这个诊断只说明路由，不读取也不显示 WorkBuddy 积分余额。
 
 本插件登录的账号保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`（权限 0600）；`workbuddy-auth.json` 保留为当前账号的镜像，兼容旧版本。开关状态保存在同目录的 `settings.json`。
 

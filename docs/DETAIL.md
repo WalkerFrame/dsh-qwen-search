@@ -59,6 +59,13 @@ grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
   toggle WorkBuddy search and refresh. If another WorkBuddy plugin took over the
   host `web.searchProvider`, the DSH Go integration points it back at this
   plugin's router without changing that plugin's own configuration.
+- **Last search route diagnostic**: both the desktop Web settings page and the DSH Go
+  native panel show the last search route actually used and its time, e.g.
+  `WorkBuddy provider (dsh-go-workbuddy-search, credit search)`, `this plugin's
+  WorkBuddy native bridge (no credits)`, `model-route fallback (provider id)`, or
+  `Qwen fallback`. Every search also writes `[dsh-qwen-search] last search route=...`
+  to the Host log. This is routing diagnostics only; it does not read or display the
+  WorkBuddy credit balance.
 
 Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
 (mode 0600); `workbuddy-auth.json` is kept as a mirror of the active account. The
