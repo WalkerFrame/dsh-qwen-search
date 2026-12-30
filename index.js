@@ -951,7 +951,7 @@ export function apply(ctx, config = {}) {
   const resolveSettings = () => {
     if (settingsRef) return settingsRef
     try {
-      const svc = typeof ctx.get === 'function' ? ctx.get('settings') : (ctx.settings ?? null)
+      const svc = typeof ctx.get === 'function' ? ctx.get('settings') : null
       if (svc && typeof svc.describe === 'function' && typeof svc.mutate === 'function') {
         settingsRef = svc
         return svc
@@ -967,7 +967,6 @@ export function apply(ctx, config = {}) {
         reason: 'no-settings',
         settingsRef: !!settingsRef,
         ctxGet: typeof ctx.get,
-        ctxSettings: typeof ctx.settings,
       })
       return { changed: false, reason: 'settings-unavailable' }
     }
@@ -1040,7 +1039,7 @@ export function apply(ctx, config = {}) {
   } catch {}
   startRouterWatchdog()
   scheduleRouterEnsure()
-  writeRouterRestoreDebug({ phase: 'applied', ctxGet: typeof ctx.get, ctxSettings: typeof ctx.settings })
+  writeRouterRestoreDebug({ phase: 'applied', ctxGet: typeof ctx.get })
 
   // DSH Go native panel: shown under 全部功能 when the dshGo service is present.
   try {
