@@ -29,8 +29,8 @@
 - **退出登录**：退出当前选中的本插件账号；如果还有别的账号，会自动切到下一个；没有就变未登录。
 - **删除**：对非当前使用的本插件账号可直接删除，不动当前账号。
 - 标有 **WorkBuddy 插件** 的账号来自 `dsh-connect-workbuddy`（`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`），只能查看或切换使用，不能在本页删除/退出；页面会提示到 **设置 → WorkBuddy** 里退出登录。
-- **兼容手机上的 `dsh-go-workbuddy`**：手机上安装并在它里面登录 WorkBuddy 后，本插件会自动读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（列表中标为「WorkBuddy 插件」，只读），并优先使用它注册的 `dsh-connect-workbuddy-search` 搜索提供方。电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样自动兼容。
-- **DSH Go 原生面板**：手机版「全部功能」里会出现 **Qwen 联网搜索** 原生卡片，可查看 WorkBuddy 登录/搜索状态、发起本插件登录（未安装 WorkBuddy 插件时）或一键启用 WorkBuddy 积分搜索。若装了 `dsh-go-workbuddy`，首次启动会自动把它的 `webSearch.enabled` 打开一次（只自动改一次，之后手动关闭不会被反复打开），让搜索走会扣 WorkBuddy 积分的 `dsh-connect-workbuddy-search`；没装它则继续使用本插件原生桥接。
+- **兼容其他 WorkBuddy 插件（可选）**：手机上安装并在 `dsh-go-workbuddy` 里登录后，本插件会读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（列表中标为「WorkBuddy 插件」，只读）；电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样兼容。但这些只是附加来源：本插件自己登录的 WorkBuddy 账号优先，不使用、也不修改其他 WorkBuddy 插件的配置。
+- **DSH Go 原生面板（独立）**：手机版「全部功能」里会出现 **Qwen 联网搜索** 原生卡片。可以在这里直接 **登录 WorkBuddy / 添加账号、查看账号列表、点账号切换、退出当前账号、删除其他本插件账号、开启/关闭 WorkBuddy 搜索、刷新**，和电脑端设置对应；登录凭据由本插件自己保存，不需要安装或开启 `dsh-go-workbuddy`。搜索优先使用本插件自己保存的 WorkBuddy 账号；如果别的 WorkBuddy 插件把宿主搜索提供方切走了，DSH Go 上会把它切回本插件的路由器（不改那个插件的配置）。
 
 本插件登录的账号保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`（权限 0600）；`workbuddy-auth.json` 保留为当前账号的镜像，兼容旧版本。开关状态保存在同目录的 `settings.json`。
 

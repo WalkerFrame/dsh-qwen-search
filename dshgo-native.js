@@ -1,25 +1,25 @@
 /**
  * DSH Go native integration for dsh-qwen-search.
  *
- * - `ensureWorkBuddyPluginCreditSearch` turns on dsh-go-workbuddy's `webSearch`
- *   once (when the user has installed that WorkBuddy plugin), so its
- *   `dsh-connect-workbuddy-search` provider is registered and searches are
- *   billed to WorkBuddy credits instead of falling back to the unbilled
- *   native bridge.
- * - `createDshGoNativePanel` builds the native "Qwen 联网搜索" panel that
- *   appears under DSH Go's 全部功能 (placement: features).
+ * The native panel is a self-contained counterpart of the desktop settings:
+ * it can sign in to WorkBuddy itself, manage this plugin's own accounts
+ * (add / switch / sign out / delete), and toggle this plugin's WorkBuddy
+ * search switch. It does not require or modify dsh-go-workbuddy.
  */
 import {
   startWorkBuddyLogin,
   waitForWorkBuddyLogin,
   saveWorkBuddyCredential,
   workBuddySearchEnabled,
-  markWorkBuddyPluginAutoConfigDone,
+  setWorkBuddySearchEnabled,
+  selectWorkBuddyAccount,
+  removeWorkBuddyAccount,
+  logoutWorkBuddyAccount,
 } from './workbuddy-login-core.js'
 
-const WORKBUDDY_PLUGIN_NS = 'dsh-go-workbuddy'
 export const DSHGO_PANEL_ID = 'qwen-search'
-
+const OWN_ROUTER_ID = 'dsh-qwen-websearch-auto'
+const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function clip(text, max = 80) {
@@ -35,134 +35,143 @@ function isZh(value) {
   return String(locale).toLowerCase().startsWith('zh')
 }
 
-/** Find the dsh-go-workbuddy config row without assuming the service is present. */
-export function findWorkBuddyPluginSettingsRow(settings) {
-  try {
-    const rows = typeof settings?.describe === 'function' ? settings.describe() : []
-    if (!Array.isArray(rows)) return undefined
-    return rows.find((row) => row && typeof row === 'object' && row.ns === WORKBUDDY_PLUGIN_NS)
-  } catch {
-    return undefined
-  }
+function expiresMs(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return n < 1e12 ? n * 1000 : n
 }
 
 /**
- * Make sure dsh-go-workbuddy has webSearch enabled. Mutates only that plugin's
- * existing config row; handles SETTINGS_CONFLICT by re-reading the revision.
- * Never throws for a missing settings service or missing plugin.
+ * If dsh-go-workbuddy took over the host `web.searchProvider`, point it back
+ * at this plugin's router when running on DSH Go. Other explicit choices are
+ * left alone; only the WorkBuddy plugin's own search id is replaced.
  */
-export async function ensureWorkBuddyPluginCreditSearch(settings, { env = process.env } = {}) {
+export async function ensureOwnRouterSelected(settings) {
   if (!settings || typeof settings.describe !== 'function' || typeof settings.mutate !== 'function') {
     return { changed: false, reason: 'settings-unavailable' }
   }
-  if (!workBuddySearchEnabled(env)) {
-    return { changed: false, reason: 'disabled-by-user' }
-  }
-  const isEnabled = (row) => {
-    const ws = row?.value && typeof row.value === 'object' ? row.value.webSearch : undefined
-    return !!(ws && typeof ws === 'object' && ws.enabled === true)
-  }
-  let row = findWorkBuddyPluginSettingsRow(settings)
-  if (!row) return { changed: false, reason: 'not-installed' }
-  if (isEnabled(row)) return { changed: false, reason: 'already-enabled' }
-
-  const buildOps = (currentRow) => {
-    const ws = currentRow?.value && typeof currentRow.value === 'object' ? currentRow.value.webSearch : undefined
-    if (ws && typeof ws === 'object') {
-      return [{ op: 'set', path: ['webSearch', 'enabled'], value: true }]
+  const findRow = () => {
+    try {
+      const rows = settings.describe()
+      return Array.isArray(rows) ? rows.find((row) => row && row.ns === 'web') : undefined
+    } catch {
+      return undefined
     }
-    return [{ op: 'set', path: ['webSearch'], value: { enabled: true } }]
   }
+  const currentProvider = (row) => {
+    const candidates = [row?.value?.searchProvider, row?.user?.searchProvider, row?.base?.searchProvider]
+    for (const value of candidates) {
+      if (typeof value === 'string' && value !== '') return value
+    }
+    return ''
+  }
+  let row = findRow()
+  if (!row) return { changed: false, reason: 'not-found' }
+  if (currentProvider(row) !== WORKBUDDY_SEARCH_ID) return { changed: false, reason: 'not-taken-over' }
 
   let lastError
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      await settings.mutate(WORKBUDDY_PLUGIN_NS, buildOps(row), row.revision)
-      return { changed: true, reason: 'enabled' }
+      await settings.mutate('web', [{ op: 'set', path: ['searchProvider'], value: OWN_ROUTER_ID }], row.revision)
+      return { changed: true, reason: 'router-selected' }
     } catch (error) {
       lastError = error
       if (error?.code === 'SETTINGS_CONFLICT') {
         await sleep(150)
-        row = findWorkBuddyPluginSettingsRow(settings)
-        if (!row) return { changed: false, reason: 'not-installed' }
-        if (isEnabled(row)) return { changed: false, reason: 'already-enabled' }
+        row = findRow()
+        if (!row) return { changed: false, reason: 'not-found' }
+        if (currentProvider(row) !== WORKBUDDY_SEARCH_ID) return { changed: false, reason: 'not-taken-over' }
         continue
       }
       break
     }
   }
-
-  // Last attempt with the whole webSearch object: some settings schemas reject
-  // creating a nested leaf even when the parent object is in the schema.
-  try {
-    const ws = row?.value && typeof row.value === 'object' && row.value.webSearch && typeof row.value.webSearch === 'object'
-      ? row.value.webSearch
-      : {}
-    await settings.mutate(
-      WORKBUDDY_PLUGIN_NS,
-      [{ op: 'set', path: ['webSearch'], value: { ...ws, enabled: true } }],
-      row?.revision,
-    )
-    return { changed: true, reason: 'enabled' }
-  } catch (error) {
-    throw lastError ?? error
-  }
-}
-
-function accountSourceLabel(account, zh) {
-  if (account?.source === 'plugin') return zh ? '本插件' : 'this plugin'
-  return zh ? 'WorkBuddy 插件' : 'WorkBuddy plugin'
+  throw lastError ?? new Error('failed to restore the Qwen search router')
 }
 
 /**
  * Build the DSH Go native panel controller.
  *
  * options:
- *   env             environment for login/credential helpers
- *   getSettings     () => settings service | null
- *   getStatus       () => workBuddyLoginStatus() result
- *   isProviderReady () => boolean (is dsh-connect-workbuddy-search registered/usable)
+ *   env                    environment for login/credential helpers
+ *   getStatus              () => workBuddyLoginStatus() result
+ *   ensureRouterSelected   optional async () => ensureOwnRouterSelected(settings)
  */
 export function createDshGoNativePanel(options = {}) {
   const env = options.env || process.env
-  const getSettings = typeof options.getSettings === 'function' ? options.getSettings : () => null
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({})
-  const isProviderReady = typeof options.isProviderReady === 'function' ? options.isProviderReady : () => false
+  const ensureRouterSelected = typeof options.ensureRouterSelected === 'function'
+    ? options.ensureRouterSelected
+    : async () => {}
 
   let dshGoRef = null
   let loginState = { phase: 'idle' }
-  let creditEnableInFlight = false
-  let creditActionNotice = ''
+  let pendingDeleteKey = ''
+  let pendingDeleteAt = 0
+
+  function sourceLabel(account, zh) {
+    if (account?.source === 'plugin') return zh ? '本插件' : 'this plugin'
+    return zh ? 'WorkBuddy 插件（只读）' : 'WorkBuddy plugin (read-only)'
+  }
+
+  function regionLabel(region, zh) {
+    return region === 'global' ? (zh ? '国际版' : 'Global') : (zh ? '国内版' : 'CN')
+  }
+
+  function accountDisplayName(account, zh) {
+    return account?.nickname || account?.accountId || (zh ? '未命名账号' : 'Unnamed account')
+  }
 
   function buildPatch(zh) {
     let status = {}
     try { status = getStatus() || {} } catch {}
     const accounts = Array.isArray(status.accounts) ? status.accounts : []
     const active = accounts.find((account) => account && account.active) || accounts[0] || null
-    let settings = null
-    try { settings = getSettings() } catch {}
-    const row = findWorkBuddyPluginSettingsRow(settings)
-    const hasWorkBuddyPlugin = !!row
-    const pluginWebSearch = !!(row?.value && typeof row.value === 'object' && row.value.webSearch
-      && typeof row.value.webSearch === 'object' && row.value.webSearch.enabled === true)
-    let providerReady = false
-    try { providerReady = !!isProviderReady() } catch {}
+    const ownAccounts = accounts.filter((account) => account && account.source === 'plugin')
+    const nonActiveOwn = ownAccounts.filter((account) => !account.active)
+    const enabled = status.workbuddyEnabled !== false
 
-    const statusText = accounts.length > 0
+    const loginText = accounts.length > 0
       ? (zh ? `WorkBuddy 登录：已登录（${accounts.length} 个账号）` : `WorkBuddy sign-in: signed in (${accounts.length} account${accounts.length === 1 ? '' : 's'})`)
       : (zh ? 'WorkBuddy 登录：未登录' : 'WorkBuddy sign-in: not signed in')
-
-    const creditText = providerReady
-      ? (zh ? 'WorkBuddy 积分搜索：已启用（走 WorkBuddy 插件的积分）' : 'WorkBuddy credit search: enabled (uses the WorkBuddy plugin account)')
-      : (hasWorkBuddyPlugin
-        ? (zh ? 'WorkBuddy 积分搜索：未启用（当前不扣 WorkBuddy 积分）' : 'WorkBuddy credit search: off (WorkBuddy credits are not used)')
-        : (zh ? 'WorkBuddy 搜索：使用本插件的原生桥接' : 'WorkBuddy search: using this plugin\'s native bridge'))
-
+    const searchText = enabled
+      ? (zh ? 'WorkBuddy 搜索：已开启' : 'WorkBuddy search: on')
+      : (zh ? 'WorkBuddy 搜索：已关闭' : 'WorkBuddy search: off')
+    const activeExpired = active ? (() => {
+      const ms = expiresMs(active.expiresAt)
+      return ms > 0 && ms <= Date.now()
+    })() : false
     const accountText = active
       ? (zh
-        ? `当前账号：${active.nickname || active.accountId || '未命名账号'} · ${accountSourceLabel(active, zh)}`
-        : `Account: ${active.nickname || active.accountId || 'unnamed'} · ${accountSourceLabel(active, zh)}`)
+        ? `当前账号：${accountDisplayName(active, zh)} · ${sourceLabel(active, zh)}${activeExpired ? ' · 已过期' : ''}`
+        : `Current account: ${accountDisplayName(active, zh)} · ${sourceLabel(active, zh)}${activeExpired ? ' · expired' : ''}`)
       : (zh ? '还没有 WorkBuddy 账号。' : 'No WorkBuddy account yet.')
+
+    const accountItems = accounts.map((account) => {
+      const name = accountDisplayName(account, zh)
+      const meta = [regionLabel(account.region, zh), sourceLabel(account, zh)]
+      const exp = expiresMs(account.expiresAt)
+      if (exp > 0 && exp <= Date.now()) meta.push(zh ? '已过期' : 'expired')
+      return {
+        title: clip(name, 24),
+        subtitle: clip(meta.join(' · '), 60),
+        trailing: account.active ? (zh ? '当前' : 'now') : (zh ? '切换' : 'switch'),
+        tone: account.active ? 'good' : 'muted',
+        ...(account.active ? {} : { action: { id: 'switch-account', args: { key: account.key } } }),
+      }
+    })
+
+    const deleteActions = nonActiveOwn.slice(0, 4).map((account) => {
+      const name = accountDisplayName(account, zh)
+      const confirming = pendingDeleteKey === account.key && Date.now() - pendingDeleteAt < 10000
+      return {
+        label: clip(confirming
+          ? (zh ? `确认删除：${name}` : `Confirm delete: ${name}`)
+          : (zh ? `删除：${name}` : `Delete: ${name}`), 20),
+        action: { id: 'delete-account', args: { key: account.key } },
+        style: 'plain',
+      }
+    })
 
     let hint
     let hintTone = 'info'
@@ -171,44 +180,46 @@ export function createDshGoNativePanel(options = {}) {
     } else if (loginState.phase === 'error') {
       hint = zh ? `登录失败：${loginState.error || '请重试'}` : `Sign-in failed: ${loginState.error || 'try again'}`
       hintTone = 'warn'
-    } else if (status.workbuddyEnabled === false) {
-      hint = zh ? '本插件的 WorkBuddy 搜索总开关已关闭；可在网页版设置里开启。' : 'WorkBuddy search is turned off in this plugin (web settings).'
+    } else if (!enabled) {
+      hint = zh ? 'WorkBuddy 搜索已关闭；搜索会按模型路由回退到千问 / DeepSeek。点下面按钮可以重新开启。' : 'WorkBuddy search is off; search falls back to Qwen / DeepSeek by model route. Tap below to turn it on.'
       hintTone = 'warn'
-    } else if (hasWorkBuddyPlugin && !pluginWebSearch) {
-      hint = creditActionNotice || (zh ? 'dsh-go-workbuddy 的 WorkBuddy 积分搜索还没开启，点下面的按钮即可启用。' : 'WorkBuddy credit search in dsh-go-workbuddy is off; tap the button below to enable it.')
+    } else if (active && active.source !== 'plugin') {
+      hint = zh ? '当前用的是 WorkBuddy 插件保存的只读账号。点「登录 WorkBuddy」或「添加账号」保存本插件自己的账号后，即可脱离 WorkBuddy 插件独立使用。' : 'The current account is read-only from the WorkBuddy plugin. Sign in / add an account here to use this plugin independently.'
       hintTone = 'warn'
-    } else if (accounts.length === 0) {
-      hint = hasWorkBuddyPlugin
-        ? (zh ? '还没有 WorkBuddy 登录态：请在 WorkBuddy 插件里点输入框上方的 WB 胶囊登录。' : 'No WorkBuddy sign-in yet: tap the WB capsule above the composer in the WorkBuddy plugin.')
-        : (zh ? '点下面的「登录 WorkBuddy」完成登录。' : 'Tap “Sign in to WorkBuddy” below to sign in.')
+    } else if (!accounts.length) {
+      hint = zh ? '还没有 WorkBuddy 账号。点下面的「登录 WorkBuddy」，登录后可添加多个账号，不依赖其他插件。' : 'No WorkBuddy account yet. Tap “Sign in to WorkBuddy” below; you can add several accounts without any other plugin.'
       hintTone = 'warn'
-    } else if (providerReady) {
-      hint = zh ? '搜索会优先使用已登录的 WorkBuddy 账号；账号管理在网页版设置里。' : 'Search prefers the signed-in WorkBuddy account; account management is in the web settings.'
+    } else if (activeExpired) {
+      hint = zh ? '当前账号的登录已过期，请重新登录或切换到其他账号。' : 'The current account has expired; sign in again or switch accounts.'
+      hintTone = 'warn'
+    } else if (nonActiveOwn.length > 0) {
+      hint = zh ? '搜索使用本插件保存的 WorkBuddy 账号；点账号可切换，点下面可删除其他本插件账号。' : 'Search uses this plugin\'s WorkBuddy accounts. Tap an account to switch; delete other owned accounts below.'
     } else {
-      hint = zh ? '搜索会优先使用已保存的 WorkBuddy 登录态。' : 'Search prefers the saved WorkBuddy login.'
+      hint = zh ? '搜索使用本插件保存的 WorkBuddy 账号，不依赖其他插件；详细设置还在网页版。' : 'Search uses the WorkBuddy account saved by this plugin, without other plugins; detailed settings remain in the web panel.'
     }
 
-    const actions = []
-    if (!hasWorkBuddyPlugin) {
-      actions.push({
-        label: zh ? '登录 WorkBuddy' : 'Sign in to WorkBuddy',
+    const actions = [
+      {
+        label: ownAccounts.length > 0 ? (zh ? '添加账号' : 'Add account') : (zh ? '登录 WorkBuddy' : 'Sign in to WorkBuddy'),
         action: 'login',
         style: 'primary',
-      })
-    }
-    if (hasWorkBuddyPlugin && !pluginWebSearch) {
-      actions.push({
-        label: zh ? '启用 WorkBuddy 积分搜索' : 'Enable WorkBuddy credit search',
-        action: 'enable-credit',
-        style: 'primary',
-      })
+      },
+      {
+        label: enabled ? (zh ? '关闭 WorkBuddy 搜索' : 'Turn off WorkBuddy search') : (zh ? '开启 WorkBuddy 搜索' : 'Turn on WorkBuddy search'),
+        action: 'toggle-search',
+      },
+    ]
+    if (active && active.source === 'plugin') {
+      actions.push({ label: zh ? '退出登录' : 'Sign out', action: 'logout' })
     }
     actions.push({ label: zh ? '刷新' : 'Refresh', action: 'refresh' })
 
     return {
-      statusText,
-      creditText,
+      loginText,
+      searchText,
       accountText,
+      accountItems,
+      deleteActions,
       hint: clip(hint, 180),
       hintTone,
       actions,
@@ -219,6 +230,7 @@ export function createDshGoNativePanel(options = {}) {
     if (loginState.phase === 'waiting') {
       return { toast: clip(zh ? '登录进行中，请完成浏览器里的授权' : 'Sign-in is already in progress', 60) }
     }
+    pendingDeleteKey = ''
     let session
     try {
       session = await startWorkBuddyLogin({ region: 'cn' })
@@ -232,6 +244,7 @@ export function createDshGoNativePanel(options = {}) {
       try {
         const result = await waitForWorkBuddyLogin(session)
         saveWorkBuddyCredential(result.credential, env)
+        try { await ensureRouterSelected() } catch {}
         loginState = { phase: 'done', nickname: result.credential?.nickname || '', at: Date.now() }
       } catch (error) {
         loginState = { phase: 'error', error: String(error?.message ?? error).slice(0, 120), at: Date.now() }
@@ -244,39 +257,56 @@ export function createDshGoNativePanel(options = {}) {
     }
   }
 
-  async function enableCreditAction(zh) {
-    if (creditEnableInFlight) {
-      return { toast: clip(zh ? '正在启用 WorkBuddy 积分搜索…' : 'Enabling WorkBuddy credit search…', 60) }
+  async function switchAccountAction(zh, key) {
+    if (!key) return { toast: clip(zh ? '没有拿到账号信息' : 'No account selected', 60) }
+    try {
+      selectWorkBuddyAccount(key, env)
+      try { await ensureRouterSelected() } catch {}
+      pendingDeleteKey = ''
+      return { refresh: true, toast: clip(zh ? '已切换账号' : 'Account switched', 40) }
+    } catch (error) {
+      return { toast: clip((zh ? '切换账号失败：' : 'Switch failed: ') + String(error?.message ?? error), 120) }
     }
-    const settings = typeof getSettings === 'function' ? getSettings() : null
-    creditEnableInFlight = true
-    creditActionNotice = ''
-    // settings.mutate can take a few seconds on the first write (profile lock /
-    // plugin reload), while a native action response is expected within 3s.
-    // Finish the write in the background and let the panel refresh itself.
-    void (async () => {
-      try {
-        const result = await ensureWorkBuddyPluginCreditSearch(settings, { env })
-        if (result.changed || result.reason === 'already-enabled') {
-          if (result.changed) {
-            try { markWorkBuddyPluginAutoConfigDone(env) } catch {}
-          }
-          creditActionNotice = ''
-        } else if (result.reason === 'disabled-by-user') {
-          creditActionNotice = zh ? '本插件的 WorkBuddy 搜索总开关已关闭，请先在网页版设置里开启。' : 'WorkBuddy search is off in this plugin; enable it in the web settings first.'
-        } else if (result.reason === 'not-installed') {
-          creditActionNotice = zh ? '未检测到 dsh-go-workbuddy 插件' : 'dsh-go-workbuddy is not installed.'
-        } else {
-          creditActionNotice = zh ? `暂时无法启用 WorkBuddy 积分搜索（${result.reason}）` : `Could not enable WorkBuddy credit search (${result.reason}).`
-        }
-      } catch (error) {
-        creditActionNotice = (zh ? '启用失败：' : 'Failed: ') + String(error?.message ?? error)
-      } finally {
-        creditEnableInFlight = false
-        try { dshGoRef?.refresh?.(DSHGO_PANEL_ID, {}) } catch {}
-      }
-    })()
-    return { toast: clip(zh ? '正在启用 WorkBuddy 积分搜索…' : 'Enabling WorkBuddy credit search…', 60) }
+  }
+
+  async function logoutAction(zh) {
+    try {
+      logoutWorkBuddyAccount(env)
+      pendingDeleteKey = ''
+      return { refresh: true, toast: clip(zh ? '已退出当前账号' : 'Signed out the current account', 40) }
+    } catch (error) {
+      return { toast: clip((zh ? '退出登录失败：' : 'Sign-out failed: ') + String(error?.message ?? error), 120) }
+    }
+  }
+
+  async function deleteAccountAction(zh, key) {
+    if (!key) return { toast: clip(zh ? '没有拿到账号信息' : 'No account selected', 60) }
+    const now = Date.now()
+    if (pendingDeleteKey !== key || now - pendingDeleteAt > 10000) {
+      pendingDeleteKey = key
+      pendingDeleteAt = now
+      return { refresh: true, toast: clip(zh ? '再点一次确认删除该账号' : 'Tap again to confirm deleting the account', 60) }
+    }
+    pendingDeleteKey = ''
+    pendingDeleteAt = 0
+    try {
+      removeWorkBuddyAccount(key, env)
+      return { refresh: true, toast: clip(zh ? '已删除账号' : 'Account deleted', 40) }
+    } catch (error) {
+      return { toast: clip((zh ? '删除账号失败：' : 'Delete failed: ') + String(error?.message ?? error), 120) }
+    }
+  }
+
+  async function toggleSearchAction(zh) {
+    try {
+      const next = !workBuddySearchEnabled(env)
+      setWorkBuddySearchEnabled(next, env)
+      try { await ensureRouterSelected() } catch {}
+      pendingDeleteKey = ''
+      return { refresh: true, toast: clip(zh ? (next ? '已开启 WorkBuddy 搜索' : '已关闭 WorkBuddy 搜索') : (next ? 'WorkBuddy search on' : 'WorkBuddy search off'), 60) }
+    } catch (error) {
+      return { toast: clip((zh ? '切换开关失败：' : 'Toggle failed: ') + String(error?.message ?? error), 120) }
+    }
   }
 
   const view = (scope, caps) => {
@@ -287,12 +317,14 @@ export function createDshGoNativePanel(options = {}) {
       children: [
         {
           type: 'text',
-          text: zh ? 'WorkBuddy 优先的联网搜索路由；这里可以查看登录和搜索状态。' : 'WorkBuddy-first web search router; check sign-in and search status here.',
+          text: zh ? 'WorkBuddy 优先的联网搜索路由；这里可以登录账号、切换账号和开关搜索。' : 'WorkBuddy-first web search router; sign in, switch accounts and toggle search here.',
           tone: 'muted',
         },
-        { type: 'text', text: { $: 'data.statusText' } },
-        { type: 'text', text: { $: 'data.creditText' } },
+        { type: 'text', text: { $: 'data.searchText' } },
+        { type: 'text', text: { $: 'data.loginText' } },
         { type: 'text', text: { $: 'data.accountText' }, tone: 'muted' },
+        { type: 'list', items: { $: 'data.accountItems' } },
+        { type: 'actions', items: { $: 'data.deleteActions' } },
         { type: 'callout', text: { $: 'data.hint' }, tone: { $: 'data.hintTone' } },
         { type: 'actions', items: { $: 'data.actions' } },
       ],
@@ -316,7 +348,10 @@ export function createDshGoNativePanel(options = {}) {
 
   const actions = {
     login: async (scope, event) => startLoginAction(isZh(event)),
-    'enable-credit': async (scope, event) => enableCreditAction(isZh(event)),
+    'switch-account': async (scope, event) => switchAccountAction(isZh(event), String(event?.value?.key ?? '')),
+    logout: async (scope, event) => logoutAction(isZh(event)),
+    'delete-account': async (scope, event) => deleteAccountAction(isZh(event), String(event?.value?.key ?? '')),
+    'toggle-search': async (scope, event) => toggleSearchAction(isZh(event)),
     refresh: async () => ({ refresh: true }),
   }
 

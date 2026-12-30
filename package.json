@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwen-search",
-  "version": "0.7.0",
-  "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch, quota fallback, and a DSH Go native settings panel",
+  "version": "0.8.0",
+  "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch, quota fallback, and an independent DSH Go native panel with its own WorkBuddy login/account management",
   "type": "module",
   "exports": {
     ".": "./index.js",

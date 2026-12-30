@@ -520,15 +520,3 @@ export function setWorkBuddySidebarVisible(visible, env = process.env) {
   writeWorkBuddySettings(settings, env)
   return settings.sidebarVisible
 }
-
-/** Whether this plugin has already tried the one-time dsh-go-workbuddy webSearch auto-config. */
-export function workBuddyPluginAutoConfigDone(env = process.env) {
-  return readWorkBuddySettings(env).workbuddyPluginAutoConfig === true
-}
-
-export function markWorkBuddyPluginAutoConfigDone(env = process.env) {
-  const settings = readWorkBuddySettings(env)
-  settings.workbuddyPluginAutoConfig = true
-  writeWorkBuddySettings(settings, env)
-  return true
-}

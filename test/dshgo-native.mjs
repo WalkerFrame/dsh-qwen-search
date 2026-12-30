@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   createDshGoNativePanel,
-  ensureWorkBuddyPluginCreditSearch,
-  findWorkBuddyPluginSettingsRow,
+  ensureOwnRouterSelected,
 } from '../dshgo-native.js'
-import { setWorkBuddySearchEnabled, workBuddyPluginAutoConfigDone } from '../workbuddy-login-core.js'
+import {
+  saveWorkBuddyAccount,
+  workBuddySearchEnabled,
+  listWorkBuddyAccounts,
+} from '../workbuddy-login-core.js'
+import { workBuddyLoginStatus } from '../index.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-qwen-search-dshgo-'))
-const env = { DSH_HOME: root }
+const env = { DSH_HOME: root, DSH_WORKBUDDY_VAULT_DIR: join(root, 'vault') }
 
-function makeSettings({ webSearch = { enabled: false, agentic: false }, conflictOnce = false, missing = false } = {}) {
-  const row = missing ? null : { ns: 'dsh-go-workbuddy', revision: 3, value: { webSearch } }
+function makeWebSettings({ provider = 'dsh-connect-workbuddy-search', conflictOnce = false, missing = false } = {}) {
+  const row = missing ? null : {
+    ns: 'web', revision: 2, value: { searchProvider: provider }, user: { searchProvider: provider },
+  }
   let conflictsLeft = conflictOnce ? 1 : 0
   const mutated = []
   return {
@@ -21,9 +27,8 @@ function makeSettings({ webSearch = { enabled: false, agentic: false }, conflict
     mutated,
     describe() { return row ? [row] : [] },
     async mutate(ns, ops, revision) {
-      assert.equal(ns, 'dsh-go-workbuddy')
-      if (!row) throw new Error('not installed')
-      mutated.push({ ops, revision })
+      assert.equal(ns, 'web')
+      if (!row) throw new Error('not found')
       if (conflictsLeft > 0) {
         conflictsLeft -= 1
         row.revision += 1
@@ -36,14 +41,14 @@ function makeSettings({ webSearch = { enabled: false, agentic: false }, conflict
         error.code = 'SETTINGS_CONFLICT'
         throw error
       }
+      mutated.push(ops)
       for (const op of ops) {
-        if (op.op !== 'set') continue
-        if (op.path.length === 1) {
-          row.value[op.path[0]] = op.value
-        } else if (op.path.length === 2) {
-          const [parent, key] = op.path
-          if (!row.value[parent] || typeof row.value[parent] !== 'object') row.value[parent] = {}
-          row.value[parent][key] = op.value
+        if (op.op === 'set') {
+          if (op.path.length === 1) row.value[op.path[0]] = op.value
+          else if (op.path.length === 2) {
+            if (!row.value[op.path[0]] || typeof row.value[op.path[0]] !== 'object') row.value[op.path[0]] = {}
+            row.value[op.path[0]][op.path[1]] = op.value
+          }
         }
       }
       row.revision += 1
@@ -51,129 +56,161 @@ function makeSettings({ webSearch = { enabled: false, agentic: false }, conflict
   }
 }
 
-// 1. Enables dsh-go-workbuddy.webSearch once and reports reasons cleanly.
-let settings = makeSettings()
-let result = await ensureWorkBuddyPluginCreditSearch(settings, { env })
+// --- Router restoration -------------------------------------------------------
+let settings = makeWebSettings()
+let result = await ensureOwnRouterSelected(settings)
 assert.equal(result.changed, true)
-assert.equal(result.reason, 'enabled')
-assert.equal(settings.row.value.webSearch.enabled, true)
-assert.equal(settings.mutated.length, 1)
-assert.deepEqual(settings.mutated[0].ops, [{ op: 'set', path: ['webSearch', 'enabled'], value: true }])
-assert.equal(findWorkBuddyPluginSettingsRow(settings)?.ns, 'dsh-go-workbuddy')
+assert.equal(result.reason, 'router-selected')
+assert.equal(settings.row.value.searchProvider, 'dsh-qwen-websearch-auto')
+assert.deepEqual(settings.mutated[0], [{ op: 'set', path: ['searchProvider'], value: 'dsh-qwen-websearch-auto' }])
+assert.equal((await ensureOwnRouterSelected(settings)).reason, 'not-taken-over')
 
-result = await ensureWorkBuddyPluginCreditSearch(settings, { env })
-assert.equal(result.changed, false)
-assert.equal(result.reason, 'already-enabled')
-assert.equal(settings.mutated.length, 1)
-
-result = await ensureWorkBuddyPluginCreditSearch(makeSettings({ missing: true }), { env })
-assert.equal(result.reason, 'not-installed')
-result = await ensureWorkBuddyPluginCreditSearch(null, { env })
-assert.equal(result.reason, 'settings-unavailable')
-
-// 2. SETTINGS_CONFLICT is retried with the fresh revision.
-settings = makeSettings({ conflictOnce: true })
-result = await ensureWorkBuddyPluginCreditSearch(settings, { env })
-assert.equal(result.changed, true)
-assert.equal(settings.mutated.length, 2)
-assert.equal(settings.row.value.webSearch.enabled, true)
-
-// 3. No webSearch object -> sets the whole object.
-settings = makeSettings({ webSearch: null })
-result = await ensureWorkBuddyPluginCreditSearch(settings, { env })
-assert.equal(result.changed, true)
-assert.equal(settings.row.value.webSearch.enabled, true)
-
-// 4. Our own WorkBuddy search master switch off: don't touch the other plugin.
-const envDisabled = { DSH_HOME: join(root, 'disabled') }
-setWorkBuddySearchEnabled(false, envDisabled)
-settings = makeSettings()
-result = await ensureWorkBuddyPluginCreditSearch(settings, { env: envDisabled })
-assert.equal(result.reason, 'disabled-by-user')
+settings = makeWebSettings({ provider: 'deepseek-official' })
+assert.equal((await ensureOwnRouterSelected(settings)).reason, 'not-taken-over')
 assert.equal(settings.mutated.length, 0)
 
-// 5. Failed auto-enable should not mark the one-time marker.
-assert.equal(workBuddyPluginAutoConfigDone(env), false)
+settings = makeWebSettings({ conflictOnce: true })
+result = await ensureOwnRouterSelected(settings)
+assert.equal(result.changed, true)
+assert.equal(settings.row.value.searchProvider, 'dsh-qwen-websearch-auto')
+assert.equal(settings.mutated.length, 1)
 
-// 6. Native panel: status, actions, view and data bindings.
-const status = {
-  workbuddyEnabled: true,
-  accounts: [{ key: 'workbuddy-auth:cn:u1', source: 'workbuddy-plugin', nickname: '鬼画符', accountId: 'u1', active: true }],
-}
-settings = makeSettings()
+assert.equal((await ensureOwnRouterSelected(makeWebSettings({ missing: true }))).reason, 'not-found')
+assert.equal((await ensureOwnRouterSelected(null)).reason, 'settings-unavailable')
+
+// --- Native panel: own accounts, switching, deleting, logout, toggle ----------
+const credential = (accountId, nickname) => ({
+  version: 1, region: 'cn', base: 'https://www.codebuddy.cn', accountId, nickname,
+  accessToken: `tok-${accountId}-${'a'.repeat(40)}`, refreshToken: 'r',
+  expiresAt: Date.now() + 3600000, savedAt: Date.now(),
+})
+saveWorkBuddyAccount(credential('own-1', '我的账号'), env)
+saveWorkBuddyAccount(credential('own-2', '第二账号'), env)
+
+let routerEnsureCalls = 0
 let controller = createDshGoNativePanel({
   env,
-  getSettings: () => settings,
-  getStatus: () => status,
-  isProviderReady: () => false,
+  getStatus: () => workBuddyLoginStatus(env),
+  ensureRouterSelected: async () => { routerEnsureCalls += 1; return { changed: false } },
 })
+
 let patch = controller.buildPatch(true)
-assert.match(patch.statusText, /已登录/)
-assert.match(patch.creditText, /未启用/)
-assert.match(patch.hint, /dsh-go-workbuddy/)
-assert.deepEqual(patch.actions.map((a) => a.action), ['enable-credit', 'refresh'])
-assert.equal(patch.actions[0].style, 'primary')
+assert.match(patch.loginText, /已登录（2 个账号）/)
+assert.match(patch.searchText, /已开启/)
+assert.match(patch.accountText, /第二账号/)
+assert.match(patch.accountText, /本插件/)
+assert.equal(patch.accountItems.length, 2)
+assert.equal(patch.accountItems.find((item) => item.trailing === '当前').title, '第二账号')
+assert.ok(patch.accountItems.find((item) => item.title === '我的账号').action)
+assert.deepEqual(patch.actions.map((a) => a.action), ['login', 'toggle-search', 'logout', 'refresh'])
+assert.equal(patch.actions[0].label, '添加账号')
+assert.equal(patch.deleteActions.length, 1)
+assert.match(patch.deleteActions[0].label, /删除：我的账号/)
 
 const view = controller.panel.view({}, { locale: 'zh-CN' })
 assert.equal(view.type, 'stack')
 assert.equal(view.title, 'Qwen 联网搜索')
-assert.ok(JSON.stringify(view).includes('"$":"data.statusText"'))
+assert.ok(JSON.stringify(view).includes('"$":"data.accountItems"'))
 assert.ok(JSON.stringify(view).includes('"$":"data.actions"'))
-
 const emitted = []
 const cleanup = controller.panel.data({}, (value) => emitted.push(value), { locale: 'zh-CN' })
 cleanup()
 assert.equal(emitted.length, 1)
-assert.match(emitted[0].statusText, /已登录/)
+assert.equal(emitted[0].accountItems.length, 2)
 
-result = await controller.panel.actions['enable-credit']({}, { locale: 'zh-CN' })
-assert.match(result.toast, /正在启用/)
-for (let i = 0; i < 30 && !settings.row.value.webSearch.enabled; i++) {
-  await new Promise((resolve) => setTimeout(resolve, 10))
-}
-assert.equal(settings.row.value.webSearch.enabled, true)
+// Switch account.
+let actionResult = await controller.panel.actions['switch-account']({}, {
+  locale: 'zh-CN', value: { key: 'own:cn:own-1' },
+})
+assert.equal(actionResult.refresh, true)
+assert.equal(listWorkBuddyAccounts(env).find((a) => a.active).key, 'own:cn:own-1')
+assert.ok(routerEnsureCalls >= 1)
 
-// 7. Provider ready: credit search is reported as enabled.
+// Delete another owned account: first tap arms, second tap deletes.
+actionResult = await controller.panel.actions['delete-account']({}, {
+  locale: 'zh-CN', value: { key: 'own:cn:own-2' },
+})
+assert.match(actionResult.toast, /再点一次/)
+assert.equal(listWorkBuddyAccounts(env).filter((a) => a.source === 'plugin').length, 2)
+patch = controller.buildPatch(true)
+assert.match(patch.deleteActions[0].label, /确认删除：第二账号/)
+actionResult = await controller.panel.actions['delete-account']({}, {
+  locale: 'zh-CN', value: { key: 'own:cn:own-2' },
+})
+assert.match(actionResult.toast, /已删除/)
+assert.equal(listWorkBuddyAccounts(env).filter((a) => a.source === 'plugin').length, 1)
+
+// Toggle this plugin's WorkBuddy search switch.
+assert.equal(workBuddySearchEnabled(env), true)
+actionResult = await controller.panel.actions['toggle-search']({}, { locale: 'zh-CN' })
+assert.match(actionResult.toast, /已关闭/)
+assert.equal(workBuddySearchEnabled(env), false)
+patch = controller.buildPatch(true)
+assert.match(patch.searchText, /已关闭/)
+assert.equal(patch.hintTone, 'warn')
+actionResult = await controller.panel.actions['toggle-search']({}, { locale: 'zh-CN' })
+assert.match(actionResult.toast, /已开启/)
+assert.equal(workBuddySearchEnabled(env), true)
+
+// Sign out the active owned account (removes it).
+const remainingBefore = listWorkBuddyAccounts(env).filter((a) => a.source === 'plugin').length
+assert.equal(remainingBefore, 1)
+actionResult = await controller.panel.actions.logout({}, { locale: 'zh-CN' })
+assert.match(actionResult.toast, /已退出/)
+assert.equal(listWorkBuddyAccounts(env).filter((a) => a.source === 'plugin').length, 0)
+
+// --- Read-only WorkBuddy-plugin account: show it, but offer own login --------
 controller = createDshGoNativePanel({
   env,
-  getSettings: () => settings,
-  getStatus: () => status,
-  isProviderReady: () => true,
+  getStatus: () => ({
+    workbuddyEnabled: true,
+    accounts: [{ key: 'vault:cn:v1', source: 'workbuddy-plugin', region: 'cn', accountId: 'v1', nickname: '鬼画符', active: true, expiresAt: 0 }],
+  }),
 })
 patch = controller.buildPatch(true)
-assert.match(patch.creditText, /已启用/)
-assert.match(patch.accountText, /鬼画符/)
-assert.match(patch.accountText, /WorkBuddy 插件/)
-assert.deepEqual(patch.actions.map((a) => a.action), ['refresh'])
+assert.deepEqual(patch.actions.map((a) => a.action), ['login', 'toggle-search', 'refresh'])
+assert.equal(patch.actions[0].label, '登录 WorkBuddy')
+assert.match(patch.accountText, /WorkBuddy 插件（只读）/)
+assert.match(patch.hint, /只读账号/)
+assert.match(patch.hint, /独立使用/)
+assert.match(patch.accountItems[0].subtitle, /WorkBuddy 插件（只读）/)
+assert.equal(patch.accountItems[0].action, undefined)
+assert.equal(patch.deleteActions.length, 0)
 
-// 8. No dsh-go-workbuddy: offer our own browser login instead.
+// --- No accounts / English / disabled ----------------------------------------
 controller = createDshGoNativePanel({
   env,
-  getSettings: () => makeSettings({ missing: true }),
   getStatus: () => ({ workbuddyEnabled: true, accounts: [] }),
-  isProviderReady: () => false,
 })
-patch = controller.buildPatch(true)
-assert.deepEqual(patch.actions.map((a) => a.action), ['login', 'refresh'])
-assert.match(patch.hint, /登录 WorkBuddy/)
-assert.match(patch.creditText, /原生桥接/)
+patch = controller.buildPatch(false)
+assert.match(patch.loginText, /not signed in/)
+assert.match(patch.hint, /Sign in to WorkBuddy/)
+assert.equal(patch.actions[0].label, 'Sign in to WorkBuddy')
+assert.ok(patch.actions.some((a) => a.action === 'toggle-search'))
+assert.equal(controller.panel.view({}, { locale: 'en-US' }).title, 'Qwen Web Search')
 
-// 9. English view/data works too.
-const enView = controller.panel.view({}, { locale: 'en-US' })
-assert.equal(enView.title, 'Qwen Web Search')
-const enPatch = controller.buildPatch(false)
-assert.match(enPatch.statusText, /not signed in/)
-assert.match(enPatch.actions[0].label, /Sign in/)
-
-// 10. Our WorkBuddy master switch off is surfaced as a warning in the panel.
 patch = createDshGoNativePanel({
   env,
-  getSettings: () => settings,
-  getStatus: () => ({ ...status, workbuddyEnabled: false }),
-  isProviderReady: () => true,
+  getStatus: () => ({
+    workbuddyEnabled: false,
+    accounts: [{ key: 'vault:cn:v1', source: 'workbuddy-plugin', region: 'cn', accountId: 'v1', nickname: '鬼画符', active: true, expiresAt: 0 }],
+  }),
 }).buildPatch(true)
+assert.match(patch.searchText, /已关闭/)
 assert.equal(patch.hintTone, 'warn')
-assert.match(patch.hint, /总开关已关闭/)
+assert.match(patch.hint, /已关闭/)
+
+// --- Read-only vault account listed alongside owned accounts -----------------
+mkdirSync(join(env.DSH_WORKBUDDY_VAULT_DIR, 'cn'), { recursive: true })
+writeFileSync(join(env.DSH_WORKBUDDY_VAULT_DIR, 'cn', 'v2.json'), JSON.stringify({
+  version: 1, accountId: 'v2', owner: 'plugin',
+  auth: { accessToken: `tok-vault-${'b'.repeat(40)}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+  account: { uid: 'v2', nickname: '插件账号' },
+}))
+saveWorkBuddyAccount(credential('own-3', '第三账号'), env)
+patch = createDshGoNativePanel({ env, getStatus: () => workBuddyLoginStatus(env) }).buildPatch(true)
+assert.equal(patch.accountItems.length, 2)
+assert.equal(patch.accountItems.filter((item) => item.subtitle.includes('只读')).length, 1)
 
 rmSync(root, { recursive: true, force: true })
-console.log('dshgo-native: native panel + WorkBuddy credit-search auto config ok')
+console.log('dshgo-native: standalone native panel + own WorkBuddy login controls ok')

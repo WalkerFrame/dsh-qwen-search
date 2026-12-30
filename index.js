@@ -27,14 +27,12 @@ import {
   setWorkBuddySearchEnabled,
   workBuddySidebarVisible,
   setWorkBuddySidebarVisible,
-  workBuddyPluginAutoConfigDone,
-  markWorkBuddyPluginAutoConfigDone,
   WORKBUDDY_LOGIN_TIMEOUT_MS,
 } from './workbuddy-login-core.js'
 import {
   DSHGO_PANEL_ID,
   createDshGoNativePanel,
-  ensureWorkBuddyPluginCreditSearch,
+  ensureOwnRouterSelected,
 } from './dshgo-native.js'
 
 export const name = 'web-search-qwen'
@@ -633,8 +631,8 @@ export function createRouterProvider(ctx, qwenProvider) {
     id: ROUTER_PROVIDER_ID,
     title: '联网搜索（WorkBuddy 优先）',
     description: {
-      zh: '默认优先使用 WorkBuddy 搜索（已注册且可用时，不随模型变化）；可在设置 → WorkBuddy 登录里关闭。WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
-      en: 'Prefers WorkBuddy search whenever its provider is registered and available (independent of the model); turn it off in Settings → WorkBuddy sign-in. Otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
+      zh: '默认优先使用 WorkBuddy 搜索：本插件自己登录的 WorkBuddy 账号优先，其次已注册的 WorkBuddy 搜索提供方；可在设置 → WorkBuddy 登录里关闭。WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
+      en: 'Prefers WorkBuddy search: accounts signed in through this plugin come first, then any registered WorkBuddy search provider; turn it off in Settings → WorkBuddy sign-in. Otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
     },
     available() {
       return qwenProvider.available()
@@ -645,15 +643,31 @@ export function createRouterProvider(ctx, qwenProvider) {
         && (typeof provider.available !== 'function' || provider.available())
       // Highest priority when enabled: WorkBuddy search, independent of the model route.
       if (workBuddySearchEnabled()) {
+        let ownAccounts = 0
+        try { ownAccounts = listWorkBuddyAccounts().filter((account) => account.source === 'plugin').length } catch {}
+        if (ownAccounts > 0) {
+          // Accounts signed in through this plugin are preferred, so the plugin
+          // works independently of any WorkBuddy plugin's registered provider.
+          try {
+            return await queryWorkBuddyNative(request, signal)
+          } catch (error) {
+            try {
+              ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+            } catch {}
+          }
+        }
         const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
         if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
-        // WorkBuddy plugin not installed on this host: use the saved credential directly.
-        try {
-          return await queryWorkBuddyNative(request, signal)
-        } catch (error) {
+        if (ownAccounts === 0) {
+          // No plugin-owned accounts and no registered WorkBuddy provider:
+          // try the readable WorkBuddy login state directly.
           try {
-            ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
-          } catch {}
+            return await queryWorkBuddyNative(request, signal)
+          } catch (error) {
+            try {
+              ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+            } catch {}
+          }
         }
       }
       const wanted = routeSearchProviderId(request?.llmProvider)
@@ -863,16 +877,43 @@ export function apply(ctx, config = {}) {
 
   let settingsRef = null
   let panelController = null
+  let dshGoReady = false
+  let routerEnsureTimer = null
   const refreshNativePanel = () => {
     try { panelController?.refresh?.() } catch {}
-  }
-  const isWorkBuddyProviderReady = () => {
-    const provider = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
-    return !!(provider && (typeof provider.available !== 'function' || provider.available()))
   }
   const warn = (message) => {
     try { ctx?.logger?.warn?.(`[dsh-qwen-search] ${String(message).slice(0, 240)}`) } catch {}
   }
+  const ensureRouter = async () => {
+    if (!settingsRef) return { changed: false, reason: 'settings-unavailable' }
+    return await ensureOwnRouterSelected(settingsRef)
+  }
+  const scheduleRouterEnsure = (delay = 1200, attempt = 0) => {
+    if (routerEnsureTimer) clearTimeout(routerEnsureTimer)
+    routerEnsureTimer = setTimeout(() => {
+      routerEnsureTimer = null
+      void (async () => {
+        if (!dshGoReady || !settingsRef) return
+        try {
+          const result = await ensureOwnRouterSelected(settingsRef)
+          if (result.changed) {
+            refreshNativePanel()
+            return
+          }
+          if ((result.reason === 'not-found' || result.reason === 'settings-unavailable') && attempt < 5) {
+            scheduleRouterEnsure(2000, attempt + 1)
+          }
+        } catch (error) {
+          warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
+          if (attempt < 3) scheduleRouterEnsure(3000, attempt + 1)
+        }
+      })()
+    }, delay)
+  }
+  try {
+    ctx.effect?.(() => () => { if (routerEnsureTimer) clearTimeout(routerEnsureTimer) }, 'dsh-qwen-search: router provider ensure cleanup')
+  } catch {}
 
   // DSH Go native panel: shown under 全部功能 when the dshGo service is present.
   try {
@@ -880,11 +921,11 @@ export function apply(ctx, config = {}) {
       ctx.inject(['dshGo'], (dshCtx) => {
         const dshGo = dshCtx?.dshGo
         if (!dshGo || typeof dshGo.panel !== 'function') return
+        dshGoReady = true
         panelController = createDshGoNativePanel({
           env: process.env,
-          getSettings: () => settingsRef,
           getStatus: () => workBuddyLoginStatus(process.env),
-          isProviderReady: isWorkBuddyProviderReady,
+          ensureRouterSelected: ensureRouter,
         })
         panelController.setDshGo(dshGo)
         try {
@@ -892,74 +933,27 @@ export function apply(ctx, config = {}) {
         } catch (error) {
           warn(`DSH Go native panel registration failed: ${String(error?.message ?? error)}`)
         }
+        scheduleRouterEnsure()
       })
     }
   } catch (error) {
     warn(`DSH Go native panel unavailable: ${String(error?.message ?? error)}`)
   }
 
-  // One-time integration with dsh-go-workbuddy: turn on its webSearch so the
-  // credit-billed provider gets registered. The marker prevents re-enabling
-  // if the user later turns that plugin's search off on purpose.
+  // On DSH Go, if another WorkBuddy plugin took over the host searchProvider,
+  // point it back at this plugin's router. Never modifies the other plugin's
+  // own settings. Other explicit search providers are left untouched.
   try {
     if (typeof ctx.inject === 'function') {
       ctx.inject(['settings'], (settingsCtx) => {
         const svc = settingsCtx?.settings ?? settingsCtx?.get?.('settings') ?? null
         settingsRef = svc
         if (!svc || typeof svc.describe !== 'function' || typeof svc.mutate !== 'function') return
-        if (workBuddyPluginAutoConfigDone(process.env)) return
-        let attempts = 0
-        let timer = null
-        let disposed = false
-        const clearTimer = () => {
-          if (timer) {
-            clearTimeout(timer)
-            timer = null
-          }
-        }
-        const run = async () => {
-          if (disposed || workBuddyPluginAutoConfigDone(process.env)) return
-          attempts += 1
-          try {
-            const result = await ensureWorkBuddyPluginCreditSearch(svc, { env: process.env })
-            if (result.changed) {
-              markWorkBuddyPluginAutoConfigDone(process.env)
-              refreshNativePanel()
-              return
-            }
-            if (result.reason === 'already-enabled') {
-              markWorkBuddyPluginAutoConfigDone(process.env)
-              return
-            }
-            if (result.reason === 'disabled-by-user') return
-            if ((result.reason === 'not-installed' || result.reason === 'settings-unavailable') && attempts < 8) {
-              timer = setTimeout(() => { void run() }, 2500)
-            }
-          } catch (error) {
-            warn(`Could not auto-enable dsh-go-workbuddy webSearch: ${String(error?.message ?? error)}`)
-            if (attempts < 3) timer = setTimeout(() => { void run() }, 4000)
-          }
-        }
-        const start = () => { timer = setTimeout(() => { void run() }, 1500) }
-        try {
-          if (typeof settingsCtx.effect === 'function') {
-            settingsCtx.effect(() => {
-              start()
-              return () => {
-                disposed = true
-                clearTimer()
-              }
-            }, 'dsh-qwen-search: enable WorkBuddy plugin search once')
-          } else {
-            start()
-          }
-        } catch {
-          start()
-        }
+        if (dshGoReady) scheduleRouterEnsure()
       })
     }
   } catch (error) {
-    warn(`WorkBuddy plugin settings integration unavailable: ${String(error?.message ?? error)}`)
+    warn(`WorkBuddy settings integration unavailable: ${String(error?.message ?? error)}`)
   }
 
   // Settings page login route (optional: only where the Host exposes webServer).
