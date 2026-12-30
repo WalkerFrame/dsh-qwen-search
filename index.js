@@ -937,12 +937,24 @@ export function apply(ctx, config = {}) {
   const warn = (message) => {
     try { ctx?.logger?.warn?.(`[dsh-qwen-search] ${String(message).slice(0, 240)}`) } catch {}
   }
+  const resolveSettings = () => {
+    if (settingsRef) return settingsRef
+    try {
+      const svc = typeof ctx.get === 'function' ? ctx.get('settings') : (ctx.settings ?? null)
+      if (svc && typeof svc.describe === 'function' && typeof svc.mutate === 'function') {
+        settingsRef = svc
+        return svc
+      }
+    } catch {}
+    return settingsRef
+  }
   const reconcileRouter = async () => {
-    if (!settingsRef) return { changed: false, reason: 'settings-unavailable' }
+    const svc = resolveSettings()
+    if (!svc) return { changed: false, reason: 'settings-unavailable' }
     if (routerEnsureInFlight) return { changed: false, reason: 'busy' }
     routerEnsureInFlight = true
     try {
-      const result = await ensureOwnRouterSelected(settingsRef)
+      const result = await ensureOwnRouterSelected(svc)
       if (result.changed) refreshNativePanel()
       return result
     } finally {
@@ -950,12 +962,14 @@ export function apply(ctx, config = {}) {
     }
   }
   const ensureRouter = async () => {
-    if (!settingsRef) return { changed: false, reason: 'settings-unavailable' }
-    return await ensureOwnRouterSelected(settingsRef)
+    const svc = resolveSettings()
+    if (!svc) return { changed: false, reason: 'settings-unavailable' }
+    return await ensureOwnRouterSelected(svc)
   }
   const startRouterWatchdog = () => {
     if (routerWatchdog) return
     routerWatchdog = setInterval(() => {
+      if (!resolveSettings()) return
       void reconcileRouter().catch((error) => {
         warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
       })
@@ -967,7 +981,11 @@ export function apply(ctx, config = {}) {
     routerEnsureTimer = setTimeout(() => {
       routerEnsureTimer = null
       void (async () => {
-        if (!settingsRef) return
+        const svc = resolveSettings()
+        if (!svc) {
+          if (attempt < 5) scheduleRouterEnsure(2000, attempt + 1)
+          return
+        }
         try {
           const result = await reconcileRouter()
           if (result.changed) {
@@ -989,6 +1007,8 @@ export function apply(ctx, config = {}) {
       if (routerWatchdog) clearInterval(routerWatchdog)
     }, 'dsh-qwen-search: router provider ensure cleanup')
   } catch {}
+  startRouterWatchdog()
+  scheduleRouterEnsure()
 
   // DSH Go native panel: shown under 全部功能 when the dshGo service is present.
   try {
