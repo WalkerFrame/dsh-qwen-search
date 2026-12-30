@@ -80,8 +80,10 @@ Normally no DeepSeek per-search endpoint is used; only quota-exhaustion errors h
 the search to DSH's official DeepSeek Search API. Note: WorkBuddy's own web-search
 switch, when enabled, takes over `web.searchProvider` at startup (points it at
 `dsh-connect-workbuddy-search` on desktop or `dsh-go-workbuddy-search` on DSH Go);
-to keep the router selected, set
-`web.searchProvider: dsh-qwen-websearch-auto` after enabling WorkBuddy search.
+on both desktop and DSH Go this plugin automatically switches a WorkBuddy
+search-provider takeover back to `dsh-qwen-websearch-auto` at startup and checks
+again every 5 seconds. It never changes the WorkBuddy plugin's own settings, and
+other explicitly selected providers are left alone.
 
 ## Why this provider
 
@@ -131,8 +133,8 @@ hidden as fallbacks. When no WorkBuddy-plugin account exists, the panel shows
 this plugin's own accounts and its own WorkBuddy sign-in / add / switch / sign out
 / delete / search toggle controls. The panel also shows the last search route
 diagnostic described above. No WorkBuddy plugin configuration is ever modified.
-If another WorkBuddy plugin took over the host `web.searchProvider`, the DSH Go
-integration points it back at this plugin's router.
+If another WorkBuddy plugin took over the host `web.searchProvider`, the
+integration on desktop and DSH Go points it back at this plugin's router.
 
 For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:

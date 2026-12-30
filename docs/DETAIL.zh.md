@@ -55,7 +55,7 @@ dsh plugin --profile <你的profile> add dsh-qwen-search
 
 - 默认 bundle patch 把 `web.searchProvider` 设为 `dsh-qwen-websearch-auto`、`fetchProvider` 设为 `qwen-web-extractor`。
 - `web_search` 是否优先走 WorkBuddy 由 **设置 → WorkBuddy 登录** 里的开关控制（默认开启）；关闭后路由器按模型路由回退到千问 / DeepSeek。
-- WorkBuddy 插件若开启联网搜索会接管 `web.searchProvider`；把 `web.searchProvider` 再切回 `dsh-qwen-websearch-auto` 即用本插件的路由（WorkBuddy 仍然优先）。
+- WorkBuddy 插件若开启联网搜索会接管 `web.searchProvider`；本插件在电脑端和 DSH Go 上都会在启动后自动检查，发现它指向 WorkBuddy 搜索提供方时切回 `dsh-qwen-websearch-auto`，之后每 5 秒再检查一次。不改 WorkBuddy 插件自身配置，也不动其他明确选择的提供方。
 - 千问 key：`QWEN_TOKEN_PLAN_CN_API_KEY`（或 `QWEN_TOKEN_PLAN_API_KEY` 等）。
 - 可选配置：`maxFetchChars`（默认 30000）、`enrichTitles`（默认 true）、`fallbackProvider`（默认 `deepseek-search-api`）。
 

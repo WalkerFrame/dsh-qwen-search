@@ -928,28 +928,49 @@ export function apply(ctx, config = {}) {
 
   let settingsRef = null
   let panelController = null
-  let dshGoReady = false
   let routerEnsureTimer = null
+  let routerWatchdog = null
+  let routerEnsureInFlight = false
   const refreshNativePanel = () => {
     try { panelController?.refresh?.() } catch {}
   }
   const warn = (message) => {
     try { ctx?.logger?.warn?.(`[dsh-qwen-search] ${String(message).slice(0, 240)}`) } catch {}
   }
+  const reconcileRouter = async () => {
+    if (!settingsRef) return { changed: false, reason: 'settings-unavailable' }
+    if (routerEnsureInFlight) return { changed: false, reason: 'busy' }
+    routerEnsureInFlight = true
+    try {
+      const result = await ensureOwnRouterSelected(settingsRef)
+      if (result.changed) refreshNativePanel()
+      return result
+    } finally {
+      routerEnsureInFlight = false
+    }
+  }
   const ensureRouter = async () => {
     if (!settingsRef) return { changed: false, reason: 'settings-unavailable' }
     return await ensureOwnRouterSelected(settingsRef)
+  }
+  const startRouterWatchdog = () => {
+    if (routerWatchdog) return
+    routerWatchdog = setInterval(() => {
+      void reconcileRouter().catch((error) => {
+        warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
+      })
+    }, 5000)
+    try { routerWatchdog.unref?.() } catch {}
   }
   const scheduleRouterEnsure = (delay = 1200, attempt = 0) => {
     if (routerEnsureTimer) clearTimeout(routerEnsureTimer)
     routerEnsureTimer = setTimeout(() => {
       routerEnsureTimer = null
       void (async () => {
-        if (!dshGoReady || !settingsRef) return
+        if (!settingsRef) return
         try {
-          const result = await ensureOwnRouterSelected(settingsRef)
+          const result = await reconcileRouter()
           if (result.changed) {
-            refreshNativePanel()
             return
           }
           if ((result.reason === 'not-found' || result.reason === 'settings-unavailable') && attempt < 5) {
@@ -963,7 +984,10 @@ export function apply(ctx, config = {}) {
     }, delay)
   }
   try {
-    ctx.effect?.(() => () => { if (routerEnsureTimer) clearTimeout(routerEnsureTimer) }, 'dsh-qwen-search: router provider ensure cleanup')
+    ctx.effect?.(() => () => {
+      if (routerEnsureTimer) clearTimeout(routerEnsureTimer)
+      if (routerWatchdog) clearInterval(routerWatchdog)
+    }, 'dsh-qwen-search: router provider ensure cleanup')
   } catch {}
 
   // DSH Go native panel: shown under 全部功能 when the dshGo service is present.
@@ -972,7 +996,6 @@ export function apply(ctx, config = {}) {
       ctx.inject(['dshGo'], (dshCtx) => {
         const dshGo = dshCtx?.dshGo
         if (!dshGo || typeof dshGo.panel !== 'function') return
-        dshGoReady = true
         panelController = createDshGoNativePanel({
           env: process.env,
           getStatus: () => workBuddyLoginStatus(process.env),
@@ -991,16 +1014,17 @@ export function apply(ctx, config = {}) {
     warn(`DSH Go native panel unavailable: ${String(error?.message ?? error)}`)
   }
 
-  // On DSH Go, if another WorkBuddy plugin took over the host searchProvider,
-  // point it back at this plugin's router. Never modifies the other plugin's
-  // own settings. Other explicit search providers are left untouched.
+  // On desktop and DSH Go, if another WorkBuddy plugin took over the host
+  // searchProvider, point it back at this plugin's router. Never modifies the
+  // other plugin's own settings. Other explicit search providers are left alone.
   try {
     if (typeof ctx.inject === 'function') {
       ctx.inject(['settings'], (settingsCtx) => {
         const svc = settingsCtx?.settings ?? settingsCtx?.get?.('settings') ?? null
         settingsRef = svc
         if (!svc || typeof svc.describe !== 'function' || typeof svc.mutate !== 'function') return
-        if (dshGoReady) scheduleRouterEnsure()
+        startRouterWatchdog()
+        scheduleRouterEnsure()
       })
     }
   } catch (error) {

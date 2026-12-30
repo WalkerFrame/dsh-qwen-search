@@ -57,8 +57,8 @@ grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
   explanation as the desktop settings. Otherwise it shows this plugin's own
   accounts and lets you sign in / add accounts, switch / sign out / delete accounts,
   toggle WorkBuddy search and refresh. If another WorkBuddy plugin took over the
-  host `web.searchProvider`, the DSH Go integration points it back at this
-  plugin's router without changing that plugin's own configuration.
+  host `web.searchProvider`, the integration on both desktop and DSH Go points it
+  back at this plugin's router without changing that plugin's own configuration.
 - **Last search route diagnostic**: both the desktop Web settings page and the DSH Go
   native panel show the last search route actually used and its time, e.g.
   `WorkBuddy provider (dsh-go-workbuddy-search, credit search)`, `this plugin's
@@ -87,8 +87,10 @@ Or search for `dsh-qwen-search` in the plugin market / **Add plugin**.
 - The bundle patch sets `web.searchProvider: dsh-qwen-websearch-auto` and
   `fetchProvider: qwen-web-extractor`.
 - If the WorkBuddy plugin's own web search is on, it may take over
-  `web.searchProvider` at startup; set it back to `dsh-qwen-websearch-auto` to use
-  this router (WorkBuddy stays first).
+  `web.searchProvider` at startup. On both desktop and DSH Go this plugin
+  automatically switches a WorkBuddy provider takeover back to
+  `dsh-qwen-websearch-auto` at startup and rechecks every 5 seconds; other
+  explicitly selected providers are left alone.
 - Qwen key: `QWEN_TOKEN_PLAN_CN_API_KEY` (or `QWEN_TOKEN_PLAN_API_KEY`, etc.).
 - Optional: `maxFetchChars`, `enrichTitles`, `fallbackProvider`.
 
