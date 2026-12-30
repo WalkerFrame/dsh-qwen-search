@@ -1,10 +1,11 @@
 /**
  * DSH Go native integration for dsh-qwen-search.
  *
- * The native panel is a self-contained counterpart of the desktop settings:
- * it can sign in to WorkBuddy itself, manage this plugin's own accounts
- * (add / switch / sign out / delete), and toggle this plugin's WorkBuddy
- * search switch. It does not require or modify dsh-go-workbuddy.
+ * The native panel mirrors the desktop settings. When accounts saved by a
+ * WorkBuddy plugin exist, it shows only those read-only accounts and depends
+ * on them; otherwise it manages this plugin's own WorkBuddy login/accounts
+ * (add / switch / sign out / delete) and search switch. It never modifies
+ * dsh-go-workbuddy's configuration.
  */
 import {
   startWorkBuddyLogin,
@@ -21,6 +22,10 @@ export const DSHGO_PANEL_ID = 'qwen-search'
 const OWN_ROUTER_ID = 'dsh-qwen-websearch-auto'
 const WORKBUDDY_SEARCH_ID = 'dsh-connect-workbuddy-search'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const VAULT_NOTE_ZH = '标有「WorkBuddy 插件」的账号由 WorkBuddy 插件（dsh-connect-workbuddy / 手机上的 dsh-go-workbuddy）保存，不能在本页删除或退出；请到 设置 → WorkBuddy（手机上的 WB 面板/胶囊）里退出登录。'
+const VAULT_ACTIVE_ZH = '当前账号来自 WorkBuddy 插件；要退出它，请到 设置 → WorkBuddy（手机上的 WB 面板/胶囊）里退出登录。'
+const VAULT_NOTE_EN = 'Accounts marked “WorkBuddy plugin” are saved by the WorkBuddy plugin (dsh-connect-workbuddy on desktop, dsh-go-workbuddy on mobile) and cannot be removed or signed out here. Sign out in Settings → WorkBuddy (or the WB panel/capsule on the phone).'
+const VAULT_ACTIVE_EN = 'The current account comes from the WorkBuddy plugin. To sign it out, go to Settings → WorkBuddy (or the WB panel/capsule on the phone).'
 
 function clip(text, max = 80) {
   const value = String(text ?? '')
@@ -125,10 +130,16 @@ export function createDshGoNativePanel(options = {}) {
   function buildPatch(zh) {
     let status = {}
     try { status = getStatus() || {} } catch {}
-    const accounts = Array.isArray(status.accounts) ? status.accounts : []
+    const allAccounts = Array.isArray(status.accounts) ? status.accounts : []
+    const readOnlyAccounts = allAccounts.filter((account) => account && account.source !== 'plugin')
+    // When a WorkBuddy plugin account exists, depend on it and show only it.
+    // This plugin's own accounts stay saved as hidden fallbacks.
+    const accounts = readOnlyAccounts.length > 0
+      ? readOnlyAccounts
+      : allAccounts.filter((account) => account && account.source === 'plugin')
     const active = accounts.find((account) => account && account.active) || accounts[0] || null
     const ownAccounts = accounts.filter((account) => account && account.source === 'plugin')
-    const nonActiveOwn = ownAccounts.filter((account) => !account.active)
+    const nonActiveOwn = ownAccounts.filter((account) => account.key !== active?.key)
     const enabled = status.workbuddyEnabled !== false
 
     const loginText = accounts.length > 0
@@ -152,12 +163,13 @@ export function createDshGoNativePanel(options = {}) {
       const meta = [regionLabel(account.region, zh), sourceLabel(account, zh)]
       const exp = expiresMs(account.expiresAt)
       if (exp > 0 && exp <= Date.now()) meta.push(zh ? '已过期' : 'expired')
+      const isActive = account.key === active?.key
       return {
         title: clip(name, 24),
         subtitle: clip(meta.join(' · '), 60),
-        trailing: account.active ? (zh ? '当前' : 'now') : (zh ? '切换' : 'switch'),
-        tone: account.active ? 'good' : 'muted',
-        ...(account.active ? {} : { action: { id: 'switch-account', args: { key: account.key } } }),
+        trailing: isActive ? (zh ? '当前' : 'now') : (zh ? '切换' : 'switch'),
+        tone: isActive ? 'good' : 'muted',
+        ...(isActive ? {} : { action: { id: 'switch-account', args: { key: account.key } } }),
       }
     })
 
@@ -183,8 +195,8 @@ export function createDshGoNativePanel(options = {}) {
     } else if (!enabled) {
       hint = zh ? 'WorkBuddy 搜索已关闭；搜索会按模型路由回退到千问 / DeepSeek。点下面按钮可以重新开启。' : 'WorkBuddy search is off; search falls back to Qwen / DeepSeek by model route. Tap below to turn it on.'
       hintTone = 'warn'
-    } else if (active && active.source !== 'plugin') {
-      hint = zh ? '当前用的是 WorkBuddy 插件保存的只读账号。点「登录 WorkBuddy」或「添加账号」保存本插件自己的账号后，即可脱离 WorkBuddy 插件独立使用。' : 'The current account is read-only from the WorkBuddy plugin. Sign in / add an account here to use this plugin independently.'
+    } else if (readOnlyAccounts.length > 0) {
+      hint = zh ? `${VAULT_NOTE_ZH}\n${VAULT_ACTIVE_ZH}` : `${VAULT_NOTE_EN} ${VAULT_ACTIVE_EN}`
       hintTone = 'warn'
     } else if (!accounts.length) {
       hint = zh ? '还没有 WorkBuddy 账号。点下面的「登录 WorkBuddy」，登录后可添加多个账号，不依赖其他插件。' : 'No WorkBuddy account yet. Tap “Sign in to WorkBuddy” below; you can add several accounts without any other plugin.'
@@ -220,7 +232,7 @@ export function createDshGoNativePanel(options = {}) {
       accountText,
       accountItems,
       deleteActions,
-      hint: clip(hint, 180),
+      hint: clip(hint, 600),
       hintTone,
       actions,
     }

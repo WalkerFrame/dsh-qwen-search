@@ -25,12 +25,12 @@
 - **在设置侧栏显示「WorkBuddy 登录」**开关：关闭后，点头像进入设置时侧栏不再显示「WorkBuddy 登录」这一项；在插件详情页的「设置」标签里仍可重新打开。
 - **登录 WorkBuddy / 添加账号**：点按钮后弹窗显示授权链接；点 **打开 WorkBuddy 登录页** 在浏览器完成登录（扫码或账号登录），页面自动轮询并保存账号、设为当前使用。
 - **账号列表**：可添加多个账号，显示昵称、地区、账号尾号、有效期、**当前使用**标记和来源。
-- **使用**：切换当前使用哪个账号（本插件账号和 WorkBuddy 插件账号都可切换）。
+- **使用**：在可见账号之间切换当前使用账号；有 WorkBuddy 插件只读账号时只显示只读账号，本插件账号保留为隐藏后备。
 - **退出登录**：退出当前选中的本插件账号；如果还有别的账号，会自动切到下一个；没有就变未登录。
 - **删除**：对非当前使用的本插件账号可直接删除，不动当前账号。
 - 标有 **WorkBuddy 插件** 的账号来自 `dsh-connect-workbuddy`（`$DSH_HOME/workbuddy-vault/<region>/<accountId>.json`），只能查看或切换使用，不能在本页删除/退出；页面会提示到 **设置 → WorkBuddy** 里退出登录。
-- **兼容其他 WorkBuddy 插件（可选）**：手机上安装并在 `dsh-go-workbuddy` 里登录后，本插件会读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（列表中标为「WorkBuddy 插件」，只读）；电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样兼容。但这些只是附加来源：本插件自己登录的 WorkBuddy 账号优先，不使用、也不修改其他 WorkBuddy 插件的配置。
-- **DSH Go 原生面板（独立）**：手机版「全部功能」里会出现 **Qwen 联网搜索** 原生卡片。可以在这里直接 **登录 WorkBuddy / 添加账号、查看账号列表、点账号切换、退出当前账号、删除其他本插件账号、开启/关闭 WorkBuddy 搜索、刷新**，和电脑端设置对应；登录凭据由本插件自己保存，不需要安装或开启 `dsh-go-workbuddy`。搜索优先使用本插件自己保存的 WorkBuddy 账号；如果别的 WorkBuddy 插件把宿主搜索提供方切走了，DSH Go 上会把它切回本插件的路由器（不改那个插件的配置）。
+- **优先使用其他 WorkBuddy 插件账号（只读）**：手机上安装并在 `dsh-go-workbuddy` 里登录后，本插件会读取 `$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json` 里的登录态（标为「WorkBuddy 插件」，只读）；电脑上的 `dsh-connect-workbuddy`（`workbuddy-vault`）同样兼容。只要存在这类只读账号，本插件就优先使用它（先使用其他插件已注册的 WorkBuddy 搜索提供方，其次使用只读凭据）；本插件自己登录的账号保留为后备。本插件不修改其他 WorkBuddy 插件的配置。
+- **DSH Go 原生面板**：手机版「全部功能」里会出现 **Qwen 联网搜索** 原生卡片。有只读账号时，面板只显示只读账号、说明文字和电脑端一致；没有只读账号时才显示本插件自己保存的账号，并提供 **登录 WorkBuddy / 添加账号、查看账号列表、点账号切换、退出当前账号、删除其他本插件账号、开启/关闭 WorkBuddy 搜索、刷新**。如果别的 WorkBuddy 插件把宿主搜索提供方切走了，DSH Go 上会把它切回本插件的路由器（不改那个插件的配置）。
 
 本插件登录的账号保存在 `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`（权限 0600）；`workbuddy-auth.json` 保留为当前账号的镜像，兼容旧版本。开关状态保存在同目录的 `settings.json`。
 

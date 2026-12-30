@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { saveWorkBuddyAccount } from '../workbuddy-login-core.js'
 import { createRouterProvider, routeSearchProviderId, PROVIDER_ID, ROUTER_PROVIDER_ID } from '../index.js'
 
 // No WorkBuddy vault for this unit test: the native bridge must stay inactive here.
@@ -70,5 +72,53 @@ providers.set('deepseek-official', {
   async search() { throw new Error('should not be called') },
 })
 assert.deepEqual(await run('deepseek-official'), [PROVIDER_ID])
+
+// Registered WorkBuddy provider first; if unavailable, use the read-only
+// WorkBuddy-plugin account before this plugin's own saved account.
+const mixedHome = mkdtempSync(join(tmpdir(), 'dsh-qwen-search-route-'))
+const previousHome = process.env.DSH_HOME
+const previousVault = process.env.DSH_WORKBUDDY_VAULT_DIR
+process.env.DSH_HOME = mixedHome
+process.env.DSH_WORKBUDDY_VAULT_DIR = join(mixedHome, 'vault')
+saveWorkBuddyAccount({
+  version: 1, region: 'cn', base: 'https://www.codebuddy.cn', accountId: 'own-route', nickname: 'Own',
+  accessToken: `tok-own-${'a'.repeat(40)}`, refreshToken: 'r', expiresAt: Date.now() + 3600000, savedAt: Date.now(),
+}, process.env)
+writeFileSync(join(mixedHome, '.workbuddy-auth.cn.json'), JSON.stringify({
+  version: 1, accountId: 'go-route', owner: 'plugin',
+  auth: { accessToken: `tok-readonly-${'b'.repeat(40)}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+  account: { uid: 'go-route', nickname: 'ReadOnly' },
+}))
+const fetchedAuth = []
+globalThis.fetch = async (url, init) => {
+  const target = String(url)
+  if (target.includes('/agenttool/v1/search')) {
+    fetchedAuth.push(String(init?.headers?.Authorization || ''))
+    return new Response(JSON.stringify({ results: [{ url: 'https://example.com', title: 'Example' }] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  }
+  throw new Error(`unexpected fetch ${target}`)
+}
+const makeWorkBuddyProvider = (ok) => ({
+  id: 'dsh-connect-workbuddy-search',
+  available: () => ok,
+  async search() { calls.push('workbuddy-provider'); return { sources: [], truncated: false } },
+})
+providers.set('dsh-connect-workbuddy-search', makeWorkBuddyProvider(true))
+calls = []
+await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
+assert.deepEqual(calls, ['workbuddy-provider'])
+assert.equal(fetchedAuth.length, 0)
+providers.set('dsh-connect-workbuddy-search', makeWorkBuddyProvider(false))
+calls = []
+const mixedResult = await router.search({ query: 'q', llmProvider: 'qwen-token-plan-cn' })
+assert.equal(calls.length, 0)
+assert.equal(mixedResult.sources[0].url, 'https://example.com')
+assert.equal(fetchedAuth.length, 1)
+assert.match(fetchedAuth[0], /^Bearer tok-readonly-/)
+rmSync(mixedHome, { recursive: true, force: true })
+process.env.DSH_HOME = previousHome
+process.env.DSH_WORKBUDDY_VAULT_DIR = previousVault
 
 console.log('route: WorkBuddy-first routing ok')

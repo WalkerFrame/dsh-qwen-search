@@ -187,6 +187,19 @@ assert.equal(
   1,
 )
 
+// --- WorkBuddy-plugin (read-only) accounts take priority over own accounts ---
+saveWorkBuddyAccount({
+  version: 1, region: 'cn', base: 'https://www.codebuddy.cn', accountId: 'own-in-c', nickname: '本插件账号',
+  accessToken: `tok.ownc.${'f'.repeat(40)}`, refreshToken: 'ref-c', expiresAt: Date.now() + 3600000, savedAt: Date.now(),
+}, envC)
+const mixedAccounts = listWorkBuddyAccounts(envC)
+assert.equal(mixedAccounts.length, 3)
+assert.equal(mixedAccounts.find((a) => a.active).source, 'workbuddy-plugin')
+assert.ok(mixedAccounts.some((a) => a.source === 'plugin' && !a.active))
+assert.equal(readWorkBuddyTokens(envC)[0].source, 'workbuddy-plugin')
+selectWorkBuddyAccount('workbuddy-auth:global:go-global', envC)
+assert.equal(workBuddyLoginStatus(envC).activeKey, 'workbuddy-auth:global:go-global')
+
 // --- WorkBuddy master switch affects the router --------------------------------
 assert.equal(workBuddySearchEnabled(envA), true)
 let calls = []

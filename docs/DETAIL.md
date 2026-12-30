@@ -42,20 +42,21 @@ grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
   active plugin-owned account (another saved account becomes active if one exists).
 - Accounts saved by `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault` are listed
   read-only, marked **WorkBuddy 插件**; sign them out in **Settings → WorkBuddy**.
-- **Optional WorkBuddy-plugin compatibility**: accounts saved by
+- **Prefer WorkBuddy-plugin accounts when available (read-only)**: accounts saved by
   `dsh-go-workbuddy` (`$DSH_HOME/.workbuddy-auth.cn.json` / `.global.json`) or
-  `dsh-connect-workbuddy` (`workbuddy-vault`) are listed read-only as
-  **WorkBuddy 插件**. They are convenience sources only: accounts signed in
-  through this plugin are preferred, and this plugin never depends on or
-  modifies another WorkBuddy plugin's configuration.
-- **Independent DSH Go native panel**: a **Qwen 联网搜索** native card appears
-  under 「全部功能」. It mirrors the desktop settings: sign in / add WorkBuddy
-  accounts, switch / sign out / delete this plugin's own accounts, toggle
-  WorkBuddy search and refresh. Credentials are owned by this plugin, so no
-  other WorkBuddy plugin is needed. Searches prefer this plugin's own accounts.
-  If another WorkBuddy plugin took over the host `web.searchProvider`, the DSH
-  Go integration points it back at this plugin's router without changing that
-  plugin's own configuration.
+  `dsh-connect-workbuddy` (`workbuddy-vault`) are marked **WorkBuddy 插件** and
+  read-only. When any exist, the plugin prefers them: first a registered WorkBuddy
+  search provider, then those read-only credentials; accounts signed in through
+  this plugin stay saved as hidden fallbacks. The plugin never modifies another
+  WorkBuddy plugin's configuration.
+- **DSH Go native panel**: a **Qwen 联网搜索** native card appears under
+  「全部功能」 and mirrors the desktop settings. When WorkBuddy-plugin read-only
+  accounts exist, the panel shows only those accounts with the same read-only
+  explanation as the desktop settings. Otherwise it shows this plugin's own
+  accounts and lets you sign in / add accounts, switch / sign out / delete accounts,
+  toggle WorkBuddy search and refresh. If another WorkBuddy plugin took over the
+  host `web.searchProvider`, the DSH Go integration points it back at this
+  plugin's router without changing that plugin's own configuration.
 
 Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
 (mode 0600); `workbuddy-auth.json` is kept as a mirror of the active account. The

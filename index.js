@@ -528,8 +528,8 @@ function lookupSearchProvider(ctx, id) {
 
 /**
  * Read WorkBuddy access tokens in the order the router should try them: the
- * active account first, then the rest of this plugin's accounts, then accounts
- * saved by dsh-connect-workbuddy (`workbuddy-vault`, read-only).
+ * active account first (a WorkBuddy-plugin account whenever one exists), then
+ * the rest of the accounts as fallbacks.
  */
 export function readWorkBuddyTokens(env = process.env) {
   return listWorkBuddyAccounts(env)
@@ -631,8 +631,8 @@ export function createRouterProvider(ctx, qwenProvider) {
     id: ROUTER_PROVIDER_ID,
     title: '联网搜索（WorkBuddy 优先）',
     description: {
-      zh: '默认优先使用 WorkBuddy 搜索：本插件自己登录的 WorkBuddy 账号优先，其次已注册的 WorkBuddy 搜索提供方；可在设置 → WorkBuddy 登录里关闭。WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
-      en: 'Prefers WorkBuddy search: accounts signed in through this plugin come first, then any registered WorkBuddy search provider; turn it off in Settings → WorkBuddy sign-in. Otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
+      zh: '默认优先使用 WorkBuddy 搜索：已注册的 WorkBuddy 搜索提供方最先，其次是其他 WorkBuddy 插件保存的只读账号，本插件自己登录的账号作为后备；可在设置 → WorkBuddy 登录里关闭。WorkBuddy 不可用时按当前模型路由回退：千问 Token Plan → 千问，DeepSeek → DeepSeek 官方搜索，其他 → 千问。',
+      en: 'Prefers WorkBuddy search: a registered WorkBuddy search provider first, then read-only accounts saved by WorkBuddy plugins, with accounts signed in through this plugin as fallback; turn it off in Settings → WorkBuddy sign-in. Otherwise falls back by model route: Qwen Token Plan → Qwen, DeepSeek → DeepSeek official search, others → Qwen.',
     },
     available() {
       return qwenProvider.available()
@@ -643,24 +643,23 @@ export function createRouterProvider(ctx, qwenProvider) {
         && (typeof provider.available !== 'function' || provider.available())
       // Highest priority when enabled: WorkBuddy search, independent of the model route.
       if (workBuddySearchEnabled()) {
-        let ownAccounts = 0
-        try { ownAccounts = listWorkBuddyAccounts().filter((account) => account.source === 'plugin').length } catch {}
-        if (ownAccounts > 0) {
-          // Accounts signed in through this plugin are preferred, so the plugin
-          // works independently of any WorkBuddy plugin's registered provider.
+        // 1. Prefer a WorkBuddy plugin's registered search provider.
+        const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
+        if (isUsable(workbuddy)) {
           try {
-            return await queryWorkBuddyNative(request, signal)
+            return await workbuddy.search(request, signal)
           } catch (error) {
             try {
-              ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy native search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
+              ctx?.logger?.warn?.(`[dsh-qwen-search] WorkBuddy provider search unavailable: ${String(error?.message ?? error).slice(0, 200)}`)
             } catch {}
           }
         }
-        const workbuddy = lookupSearchProvider(ctx, WORKBUDDY_SEARCH_ID)
-        if (isUsable(workbuddy)) return await workbuddy.search(request, signal)
-        if (ownAccounts === 0) {
-          // No plugin-owned accounts and no registered WorkBuddy provider:
-          // try the readable WorkBuddy login state directly.
+        // 2. Otherwise use any WorkBuddy login state (accounts saved by a
+        // WorkBuddy plugin are preferred; this plugin's own accounts are the
+        // fallback), then fall back by model route.
+        let hasAccounts = false
+        try { hasAccounts = listWorkBuddyAccounts().length > 0 } catch {}
+        if (hasAccounts) {
           try {
             return await queryWorkBuddyNative(request, signal)
           } catch (error) {

@@ -46,7 +46,9 @@ writeFileSync(join(vault, 'dsh-qwen-search', 'workbuddy-auth.json'), JSON.string
 }))
 const withOwn = readWorkBuddyTokens()
 assert.equal(withOwn.length, 2)
-assert.equal(withOwn[0].accessToken, 'own-login-token-0123456789abcdef')
+// The WorkBuddy-plugin vault account stays first; the own login is the fallback.
+assert.equal(withOwn[0].accessToken, 'test-token-0123456789abcdef')
+assert.equal(withOwn[1].accessToken, 'own-login-token-0123456789abcdef')
 
 // Router: when no WorkBuddy provider is registered, the native bridge is used first.
 let qwenCalled = false

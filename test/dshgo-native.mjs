@@ -11,7 +11,7 @@ import {
   workBuddySearchEnabled,
   listWorkBuddyAccounts,
 } from '../workbuddy-login-core.js'
-import { workBuddyLoginStatus } from '../index.js'
+import { readWorkBuddyTokens, workBuddyLoginStatus } from '../index.js'
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-qwen-search-dshgo-'))
 const env = { DSH_HOME: root, DSH_WORKBUDDY_VAULT_DIR: join(root, 'vault') }
@@ -170,9 +170,13 @@ controller = createDshGoNativePanel({
 patch = controller.buildPatch(true)
 assert.deepEqual(patch.actions.map((a) => a.action), ['login', 'toggle-search', 'refresh'])
 assert.equal(patch.actions[0].label, '登录 WorkBuddy')
+assert.match(patch.loginText, /已登录（1 个账号）/)
+assert.equal(patch.accountText, '当前账号：鬼画符 · WorkBuddy 插件（只读）')
 assert.match(patch.accountText, /WorkBuddy 插件（只读）/)
-assert.match(patch.hint, /只读账号/)
-assert.match(patch.hint, /独立使用/)
+assert.match(patch.hint, /标有「WorkBuddy 插件」的账号由 WorkBuddy 插件/)
+assert.match(patch.hint, /不能在本页删除或退出/)
+assert.match(patch.hint, /当前账号来自 WorkBuddy 插件/)
+assert.match(patch.hint, /手机上的 WB 面板\/胶囊/)
 assert.match(patch.accountItems[0].subtitle, /WorkBuddy 插件（只读）/)
 assert.equal(patch.accountItems[0].action, undefined)
 assert.equal(patch.deleteActions.length, 0)
@@ -208,9 +212,34 @@ writeFileSync(join(env.DSH_WORKBUDDY_VAULT_DIR, 'cn', 'v2.json'), JSON.stringify
   account: { uid: 'v2', nickname: '插件账号' },
 }))
 saveWorkBuddyAccount(credential('own-3', '第三账号'), env)
+let mixedAccounts = listWorkBuddyAccounts(env)
+assert.equal(mixedAccounts.length, 2)
+const mixedActive = mixedAccounts.find((account) => account.active)
+assert.equal(mixedActive.key, 'vault:cn:v2')
+assert.equal(mixedActive.source, 'workbuddy-plugin')
+assert.equal(readWorkBuddyTokens(env)[0].key, 'vault:cn:v2')
 patch = createDshGoNativePanel({ env, getStatus: () => workBuddyLoginStatus(env) }).buildPatch(true)
-assert.equal(patch.accountItems.length, 2)
-assert.equal(patch.accountItems.filter((item) => item.subtitle.includes('只读')).length, 1)
+assert.match(patch.loginText, /已登录（1 个账号）/)
+assert.match(patch.accountText, /插件账号/)
+assert.doesNotMatch(patch.accountText, /第三账号/)
+assert.equal(patch.accountItems.length, 1)
+assert.equal(patch.accountItems[0].title, '插件账号')
+assert.equal(patch.accountItems[0].trailing, '当前')
+assert.match(patch.accountItems[0].subtitle, /只读/)
+assert.equal(patch.accountItems[0].action, undefined)
+assert.deepEqual(patch.actions.map((a) => a.action), ['login', 'toggle-search', 'refresh'])
+assert.equal(patch.actions[0].label, '登录 WorkBuddy')
+assert.equal(patch.deleteActions.length, 0)
+assert.match(patch.hint, /当前账号来自 WorkBuddy 插件/)
+
+// Without any read-only account, the plugin's own saved account shows again.
+rmSync(join(env.DSH_WORKBUDDY_VAULT_DIR, 'cn', 'v2.json'))
+patch = createDshGoNativePanel({ env, getStatus: () => workBuddyLoginStatus(env) }).buildPatch(true)
+assert.match(patch.loginText, /已登录（1 个账号）/)
+assert.equal(patch.accountItems.length, 1)
+assert.equal(patch.accountItems[0].title, '第三账号')
+assert.equal(patch.accountItems[0].trailing, '当前')
+assert.match(patch.hint, /搜索使用本插件保存的 WorkBuddy 账号/)
 
 rmSync(root, { recursive: true, force: true })
 console.log('dshgo-native: standalone native panel + own WorkBuddy login controls ok')

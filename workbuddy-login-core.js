@@ -380,8 +380,9 @@ function collectWorkBuddyPluginAccounts(env) {
 /**
  * All usable accounts: plugin-owned first, then accounts saved by
  * dsh-go-workbuddy / dsh-connect-workbuddy (per-region copies and the vault).
- * Exactly one entry has `active: true` (the stored choice, or the first owned
- * account, else the first WorkBuddy-plugin account).
+ * Exactly one entry has `active: true`. Accounts saved by a WorkBuddy plugin
+ * (read-only) take priority whenever any exist; otherwise the stored own
+ * account (or first own account) is active. Own accounts remain as fallback.
  */
 export function listWorkBuddyAccounts(env = process.env) {
   const store = loadOwnAccounts(env)
@@ -397,9 +398,10 @@ export function listWorkBuddyAccounts(env = process.env) {
   const pluginEntries = collectWorkBuddyPluginAccounts(env)
   const accounts = [...ownEntries, ...pluginEntries]
   const stored = store.activeKey
-  const activeKey = accounts.some((a) => a.key === stored)
+  const preferred = pluginEntries.length > 0 ? pluginEntries : ownEntries
+  const activeKey = preferred.some((a) => a.key === stored)
     ? stored
-    : (ownEntries[0]?.key ?? pluginEntries[0]?.key ?? null)
+    : (preferred[0]?.key ?? null)
   return accounts.map((a) => ({ ...a, active: a.key === activeKey }))
 }
 

@@ -6,9 +6,10 @@ Community fork of [Archerkattri/dsh-qwen-websearch](https://github.com/Archerkat
 with automatic quota fallback. Published on npm as `dsh-qwen-search`.
 
 Web search and page fetch for **DeepSeek Harness (dsh)**. The search router prefers
-WorkBuddy accounts signed in through this plugin, then any registered WorkBuddy search
-provider; otherwise it falls back to Qwen Token Plan or DeepSeek official search by
-the current model route. Page fetch uses Qwen Token Plan's `web_extractor`.
+a registered WorkBuddy search provider, then WorkBuddy accounts saved by WorkBuddy
+plugins (read-only); this plugin's own signed-in accounts are the fallback when neither
+exists. Otherwise it falls back to Qwen Token Plan or DeepSeek official search by the
+current model route. Page fetch uses Qwen Token Plan's `web_extractor`.
 
 It registers three providers:
 
@@ -17,18 +18,18 @@ It registers three providers:
   (page titles are fetched best-effort from each page), and Qwen's model answer
   text is intentionally dropped instead of being returned as a summary.
 - `dsh-qwen-websearch-auto` — the **router** (selected in the bundle patch).
-  **WorkBuddy is the highest priority**. Accounts signed in through this plugin's
-  own WorkBuddy login are used first via its native WorkBuddy bridge. If this
-  plugin has no own account, a registered WorkBuddy search provider
-  (`dsh-connect-workbuddy-search`) is used when it is `available()`, regardless
-  of the model route. If neither is available, the search dispatches by the
-  current model route (`request.llmProvider`):
+  **WorkBuddy is the highest priority**. A registered WorkBuddy search provider
+  (`dsh-connect-workbuddy-search`) is used first when it is `available()`,
+  regardless of the model route. If it is unavailable, WorkBuddy accounts saved by
+  a WorkBuddy plugin are used via the native WorkBuddy bridge; this plugin's own
+  signed-in accounts are the fallback. If no WorkBuddy provider or account is
+  available, the search dispatches by the current model route (`request.llmProvider`):
   `qwen-token-plan*` → Qwen, `deepseek-official` / `deepseek-account` → `deepseek-official`,
   other `deepseek*` → `deepseek-search-api`, unknown → Qwen. A missing/unavailable target
   provider falls back to Qwen.
-  The router uses a **native WorkBuddy bridge** with this plugin's own signed-in
-  accounts (or, as a compatibility source, an account saved by a WorkBuddy plugin
-  in `$DSH_HOME/workbuddy-vault` or `$DSH_HOME/.workbuddy-auth.<region>.json`).
+  The router uses a **native WorkBuddy bridge** with accounts saved by a WorkBuddy
+  plugin in `$DSH_HOME/workbuddy-vault` or `$DSH_HOME/.workbuddy-auth.<region>.json`
+  first, then this plugin's own signed-in accounts.
   It calls `https://copilot.tencent.com/agenttool/v1/search` directly with
   `Authorization: Bearer <accessToken>`.
 
@@ -46,10 +47,12 @@ It registers three providers:
   `workbuddy-auth.json` kept as a mirror of the active account). Accounts saved by
   `dsh-connect-workbuddy` in `$DSH_HOME/workbuddy-vault`, and the
   `$DSH_HOME/.workbuddy-auth.<region>.json` copies written by `dsh-go-workbuddy`
-  on DSH Go, are also listed, marked **WorkBuddy 插件** and read-only; sign those
-  out in **Settings → WorkBuddy** (or the WB panel/capsule on the phone). On DSH Go
-  you can also sign in through this plugin's own native panel, which manages its
-  own accounts without requiring any other WorkBuddy plugin.
+  on DSH Go, are marked **WorkBuddy 插件** and read-only; sign those out in
+  **Settings → WorkBuddy** (or the WB panel/capsule on the phone). When any such
+  WorkBuddy-plugin account exists, the account list shows only those accounts and
+  uses them first; this plugin's own saved accounts remain hidden as fallbacks.
+  When no WorkBuddy-plugin account exists, the plugin's own accounts and sign-in
+  controls are shown.
 
   On a headless host (or from a terminal) the same flow is available as a script:
 
@@ -110,13 +113,14 @@ engine (no desktop host or `dsh-connect-workbuddy` plugin required).
 
 On DSH Go the plugin also contributes a **native «Qwen 联网搜索» panel** under
 「全部功能」 (`package.json.dshGo.contributes.panels`, placement `features`).
-It is self-contained and mirrors the desktop settings: sign in to WorkBuddy,
-add / switch / sign out / delete this plugin's own WorkBuddy accounts, and turn
-WorkBuddy search on or off — no `dsh-go-workbuddy` plugin is required and its
-configuration is never modified. Accounts saved by WorkBuddy plugins are still
-listed read-only as a convenience. When this plugin has its own signed-in
-accounts, the router prefers them and uses this plugin's native WorkBuddy
-bridge. If another WorkBuddy plugin took over the host `web.searchProvider`,
+It mirrors the desktop settings. When accounts saved by a WorkBuddy plugin exist,
+the panel depends on them: it shows only those read-only accounts, uses them
+(or a registered WorkBuddy search provider) first, and shows the same read-only
+explanation as the desktop settings. This plugin's own accounts stay saved but
+hidden as fallbacks. When no WorkBuddy-plugin account exists, the panel shows
+this plugin's own accounts and its own WorkBuddy sign-in / add / switch / sign out
+/ delete / search toggle controls. No WorkBuddy plugin configuration is ever
+modified. If another WorkBuddy plugin took over the host `web.searchProvider`,
 the DSH Go integration points it back at this plugin's router.
 
 For local mode, install it into the phone engine's `web` profile and restart

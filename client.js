@@ -489,12 +489,16 @@ window.__ModuleLoader__.load({
       }
 
       const st = status.phase === 'ready' ? status.data : null
-      const accounts = st && Array.isArray(st.accounts) ? st.accounts : []
+      const allAccounts = st && Array.isArray(st.accounts) ? st.accounts : []
+      const readOnlyAccounts = allAccounts.filter((a) => a.source !== 'plugin')
+      // Prefer accounts saved by a WorkBuddy plugin. When any exist, show only
+      // them; this plugin's own accounts stay saved as hidden fallbacks.
+      const accounts = readOnlyAccounts.length > 0 ? readOnlyAccounts : allAccounts
       const active = accounts.find((a) => a.active) || null
       const isEnabled = !st || st.workbuddyEnabled !== false
       const sidebarVisible = !st || st.sidebarVisible !== false
       const regionLabel = (region) => (region === 'global' ? t('regionGlobal') : t('regionCn'))
-      const hasVault = accounts.some((a) => a.source !== 'plugin')
+      const hasVault = readOnlyAccounts.length > 0
       const hasOwnAccounts = accounts.some((a) => a.source === 'plugin')
       const compact = narrow
       const btnStyle = compact ? Object.assign({}, styles.btn, styles.btnMobile) : styles.btn
