@@ -103,14 +103,23 @@ id `qwen-token-plan`.
 
 The package is a normal DSH Host plugin and can be loaded by DSH Go's on-device
 engine (DSH 0.3.0-rc.2, Node 24), desktop DSH 0.4.0-rc.1 (Node 24.22.3), or used
-through a remote session connected to a desktop DSH host. It has no native
-mobile controls or custom `toolCard` views; `web_search` is shown as a normal
-tool result. The `engines.dsh` range is `>=0.3.0-rc.2 <0.5.0-0`.
+through a remote session connected to a desktop DSH host. `web_search` is shown
+as a normal tool result. The `engines.dsh` range is `>=0.3.0-rc.2 <0.5.0-0`.
 
 The WorkBuddy login/account settings panel adapts to narrow phone widths: account
 rows stack vertically, buttons get larger touch targets, and the login dialog
 opens as a bottom sheet. The same login flow works inside DSH Go's on-device
 engine (no desktop host or `dsh-connect-workbuddy` plugin required).
+
+On DSH Go the plugin also contributes a **native «Qwen 联网搜索» panel** under
+「全部功能」 (`package.json.dshGo.contributes.panels`, placement `features`).
+It shows WorkBuddy sign-in / search status and can start WorkBuddy sign-in or
+enable WorkBuddy credit search. If `dsh-go-workbuddy` is installed, the first
+start automatically turns on its `webSearch.enabled` once (marked in the
+plugin's settings so a later manual off is respected); this registers
+`dsh-connect-workbuddy-search`, so searches use the WorkBuddy provider and its
+credit accounting instead of the native bridge. If that plugin is absent, the
+panel offers the plugin's own WorkBuddy browser login.
 
 For local mode, install it into the phone engine's `web` profile and restart
 the engine if it does not hot-reload:

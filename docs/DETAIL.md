@@ -46,6 +46,13 @@ grow to touch-friendly targets, and the login dialog opens as a bottom sheet.
   plugin reads the login state from `$DSH_HOME/.workbuddy-auth.cn.json` /
   `.global.json` (listed read-only as **WorkBuddy 插件**) and still prefers the
   `dsh-connect-workbuddy-search` provider when that plugin registers it.
+- **DSH Go native panel**: a **Qwen 联网搜索** native card appears under
+  「全部功能」. It shows WorkBuddy sign-in/search status and can start this
+  plugin's WorkBuddy browser login or enable WorkBuddy credit search. When
+  `dsh-go-workbuddy` is installed, the first start enables its
+  `webSearch.enabled` once (a marker prevents overriding a later manual off),
+  registering `dsh-connect-workbuddy-search` so searches use its WorkBuddy
+  credit accounting rather than the native bridge.
 
 Plugin-owned accounts live in `$DSH_HOME/dsh-qwen-search/workbuddy-accounts.json`
 (mode 0600); `workbuddy-auth.json` is kept as a mirror of the active account. The

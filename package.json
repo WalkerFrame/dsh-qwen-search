@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwen-search",
-  "version": "0.6.1",
-  "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch and quota fallback",
+  "version": "0.7.0",
+  "description": "WorkBuddy-first web search router for DeepSeek Harness (structured sources, no AI summary), falling back by model route to Qwen Token Plan or DeepSeek official search, plus Qwen web_extractor page fetch, quota fallback, and a DSH Go native settings panel",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -20,7 +20,8 @@
     "LICENSE",
     "test",
     "workbuddy-login.mjs",
-    "workbuddy-login-core.js"
+    "workbuddy-login-core.js",
+    "dshgo-native.js"
   ],
   "keywords": [
     "dsh",
@@ -57,11 +58,34 @@
       ]
     }
   },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "Qwen 联网搜索",
+      "en": "Qwen Web Search"
+    },
+    "icon": "search",
+    "contributes": {
+      "panels": [
+        {
+          "id": "qwen-search",
+          "title": {
+            "zh": "Qwen 联网搜索",
+            "en": "Qwen Web Search"
+          },
+          "icon": "search",
+          "placement": [
+            "features"
+          ]
+        }
+      ]
+    }
+  },
   "engines": {
     "node": ">=22",
     "dsh": ">=0.3.0-rc.2 <0.5.0-0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs && node test/fetch.mjs && node test/workbuddy-native.mjs && node test/workbuddy-login.mjs"
+    "test": "node test/smoke.mjs && node test/fallback.mjs && node test/route.mjs && node test/fetch.mjs && node test/workbuddy-native.mjs && node test/workbuddy-login.mjs && node test/dshgo-native.mjs"
   }
 }
