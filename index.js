@@ -15,8 +15,6 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   startWorkBuddyLogin,
   pollWorkBuddyLoginOnce,
@@ -57,15 +55,6 @@ const OFFICIAL_SEARCH_ID = 'deepseek-official'
 const SEARCH_API_ID = 'deepseek-search-api'
 
 let lastSearchRoute = null
-let routerRestoreDebug = {}
-
-function writeRouterRestoreDebug(patch) {
-  try {
-    routerRestoreDebug = { ...routerRestoreDebug, ...patch, updatedAt: new Date().toISOString() }
-    const home = process.env.DSH_HOME || join(process.env.USERPROFILE || '', '.dsh')
-    writeFileSync(join(home, 'dsh-qwen-search', 'router-restore-debug.json'), JSON.stringify(routerRestoreDebug, null, 2))
-  } catch {}
-}
 
 /** The most recent successful search route chosen by the router (diagnostics). */
 export function getLastSearchRoute() {
@@ -949,7 +938,7 @@ export function apply(ctx, config = {}) {
     try { ctx?.logger?.warn?.(`[dsh-qwen-search] ${String(message).slice(0, 240)}`) } catch {}
   }
   const resolveSettings = () => {
-    if (settingsRef) return settingsRef
+    if (settingsRef && typeof settingsRef.describe === 'function' && typeof settingsRef.mutate === 'function') return settingsRef
     try {
       const svc = typeof ctx.get === 'function' ? ctx.get('settings') : null
       if (svc && typeof svc.describe === 'function' && typeof svc.mutate === 'function') {
@@ -957,7 +946,7 @@ export function apply(ctx, config = {}) {
         return svc
       }
     } catch {}
-    return settingsRef
+    return null
   }
   const runOutsideHmr = (fn) => {
     try {
@@ -969,32 +958,13 @@ export function apply(ctx, config = {}) {
   }
   const reconcileRouter = async () => {
     const svc = resolveSettings()
-    if (!svc) {
-      writeRouterRestoreDebug({
-        phase: 'reconcile',
-        reason: 'no-settings',
-        settingsRef: !!settingsRef,
-        ctxGet: typeof ctx.get,
-      })
-      return { changed: false, reason: 'settings-unavailable' }
-    }
+    if (!svc) return { changed: false, reason: 'settings-unavailable' }
     if (routerEnsureInFlight) return { changed: false, reason: 'busy' }
     routerEnsureInFlight = true
     try {
       const result = await ensureOwnRouterSelected(svc)
-      let rows = null
-      try {
-        rows = svc.describe().filter((row) => row && (row.ns === 'web' || String(row.ns).endsWith('web')))
-          .map((row) => ({ ns: row.ns, value: row.value?.searchProvider, user: row.user?.searchProvider, revision: row.revision }))
-      } catch (error) {
-        rows = [{ error: String(error?.message ?? error) }]
-      }
-      writeRouterRestoreDebug({ phase: 'reconcile', result, rows, settingsRef: !!settingsRef })
       if (result.changed) refreshNativePanel()
       return result
-    } catch (error) {
-      writeRouterRestoreDebug({ phase: 'reconcile', error: String(error?.message ?? error), stack: String(error?.stack || '').slice(0, 800) })
-      throw error
     } finally {
       routerEnsureInFlight = false
     }
@@ -1051,7 +1021,6 @@ export function apply(ctx, config = {}) {
   } catch {}
   startRouterWatchdog()
   scheduleRouterEnsure()
-  writeRouterRestoreDebug({ phase: 'applied', ctxGet: typeof ctx.get })
 
   // DSH Go native panel: shown under 全部功能 when the dshGo service is present.
   try {
@@ -1084,8 +1053,8 @@ export function apply(ctx, config = {}) {
     if (typeof ctx.inject === 'function') {
       ctx.inject(['settings'], (settingsCtx) => {
         const svc = settingsCtx?.settings ?? settingsCtx?.get?.('settings') ?? null
-        settingsRef = svc
         if (!svc || typeof svc.describe !== 'function' || typeof svc.mutate !== 'function') return
+        settingsRef = svc
         startRouterWatchdog()
         scheduleRouterEnsure()
       })
