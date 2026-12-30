@@ -959,6 +959,14 @@ export function apply(ctx, config = {}) {
     } catch {}
     return settingsRef
   }
+  const runOutsideHmr = (fn) => {
+    try {
+      const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : null
+      const executing = hmr?.executing
+      if (executing && typeof executing.exit === 'function') return executing.exit(fn)
+    } catch {}
+    return fn()
+  }
   const reconcileRouter = async () => {
     const svc = resolveSettings()
     if (!svc) {
@@ -999,9 +1007,11 @@ export function apply(ctx, config = {}) {
   const startRouterWatchdog = () => {
     if (routerWatchdog) return
     routerWatchdog = setInterval(() => {
-      if (!resolveSettings()) return
-      void reconcileRouter().catch((error) => {
-        warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
+      runOutsideHmr(() => {
+        if (!resolveSettings()) return
+        void reconcileRouter().catch((error) => {
+          warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
+        })
       })
     }, 5000)
     try { routerWatchdog.unref?.() } catch {}
@@ -1010,25 +1020,27 @@ export function apply(ctx, config = {}) {
     if (routerEnsureTimer) clearTimeout(routerEnsureTimer)
     routerEnsureTimer = setTimeout(() => {
       routerEnsureTimer = null
-      void (async () => {
-        const svc = resolveSettings()
-        if (!svc) {
-          if (attempt < 5) scheduleRouterEnsure(2000, attempt + 1)
-          return
-        }
-        try {
-          const result = await reconcileRouter()
-          if (result.changed) {
+      runOutsideHmr(() => {
+        void (async () => {
+          const svc = resolveSettings()
+          if (!svc) {
+            if (attempt < 5) scheduleRouterEnsure(2000, attempt + 1)
             return
           }
-          if ((result.reason === 'not-found' || result.reason === 'settings-unavailable') && attempt < 5) {
-            scheduleRouterEnsure(2000, attempt + 1)
+          try {
+            const result = await reconcileRouter()
+            if (result.changed) {
+              return
+            }
+            if ((result.reason === 'not-found' || result.reason === 'settings-unavailable') && attempt < 5) {
+              scheduleRouterEnsure(2000, attempt + 1)
+            }
+          } catch (error) {
+            warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
+            if (attempt < 3) scheduleRouterEnsure(3000, attempt + 1)
           }
-        } catch (error) {
-          warn(`Could not restore the search router: ${String(error?.message ?? error)}`)
-          if (attempt < 3) scheduleRouterEnsure(3000, attempt + 1)
-        }
-      })()
+        })()
+      })
     }, delay)
   }
   try {
